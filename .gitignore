@@ -1,0 +1,44 @@
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.pytest-tmp/
+.ruff_cache/
+.uv-cache/
+.coverage
+htmlcov/
+
+# Node.js and frontend build outputs
+node_modules/
+dist/
+coverage/
+.vite/
+playwright-report/
+test-results/
+
+# Local databases and temporary runtime artifacts
+*.db
+*.sqlite
+*.sqlite3
+*.tmp
+
+# Code - OSS generated outputs (future upstream checkout only)
+apps/ide/upstream/code-oss/.build/
+apps/ide/upstream/code-oss/.vscode-test/
+apps/ide/upstream/code-oss/out/
+apps/ide/upstream/code-oss/.eslintcache
+
+# Editors and operating systems
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.swp
+*.log
