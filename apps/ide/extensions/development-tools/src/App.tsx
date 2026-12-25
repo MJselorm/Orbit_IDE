@@ -7,7 +7,8 @@ import { Sidebar } from './components/Sidebar';
 import { ActivityBar } from './components/ActivityBar';
 import { StatusBar } from './components/StatusBar';
 import { TitleBar } from './components/TitleBar';
-import { PracticalDashboard, type DashboardTab, type PracticalExercise } from './components/PracticalDashboard';
+import { PracticalDashboard, type DashboardTab, type PracticalExercise, type PracticalMode } from './components/PracticalDashboard';
+import { WelcomeView } from './components/WelcomeView';
 import { PracticalQuestionPanel } from './components/PracticalQuestionPanel';
 import { PracticalConfirmSubmitModal, PracticalSubmissionResultModal } from './components/PracticalSubmitModal';
 import {
@@ -137,6 +138,8 @@ export const App: React.FC = () => {
   const [practicalAttempts, setPracticalAttempts] = useState<OrbitPracticalAttempt[]>([]);
   const [practicalReport, setPracticalReport] = useState<OrbitPracticalReport>();
   const [dashboardTab, setDashboardTab] = useState<DashboardTab>('courses');
+  const [homeView, setHomeView] = useState<'welcome' | PracticalMode>('welcome');
+  const [returnMode, setReturnMode] = useState<PracticalMode>('practice');
   const [files, setFiles] = useState<Record<string, WorkspaceFile>>({});
   const [editorSelection, setEditorSelection] = useState<EditorSelectionContext | null>(null);
   const [view, setView] = useState<SidebarView>('explorer');
@@ -1703,7 +1706,7 @@ export const App: React.FC = () => {
       else if (commandId === 'sidebar') setSidebarOpen((previous) => !previous);
       else if (commandId === 'developer-panel') setDeveloperPanelOpen((previous) => !previous);
       else if (commandId === 'terminal') void createTerminal();
-      else if (commandId === 'welcome') showWelcome();
+      else if (commandId === 'welcome') { setHomeView('welcome'); showWelcome(); }
       else if (commandId === 'theme') setTheme((previous) => (previous === 'dark' ? 'light' : 'dark'));
       else if (commandId === 'run') void runActiveProgram();
     },
@@ -1806,8 +1809,50 @@ export const App: React.FC = () => {
             />
           </React.Suspense>
         </>
+      ) : homeView === 'welcome' ? (
+        <WelcomeView
+          workspaceName={workspace?.name}
+          workspacePath={workspace?.path}
+          recentWorkspaces={recentWorkspaces}
+          examCount={practicalCatalog.examinations.length}
+          questionCount={practicalCatalog.questions.length}
+          courseCount={practicalCatalog.courses.length}
+          onOpenWorkspace={() => void openWorkspace()}
+          onCreateWorkspace={() => void createWorkspace()}
+          onOpenFile={() => void openFilePicker()}
+          onOpenRecentWorkspace={(workspacePath) => void openRecentWorkspace(workspacePath)}
+          onCloseWorkspace={() => void closeWorkspace()}
+          onOpenSample={openSampleEditor}
+          onOpenTerminal={() => void createTerminal()}
+          onOpenPalette={() => {
+            setPaletteQuery('');
+            setPaletteOpen(true);
+          }}
+          onOpenPracticalExams={() => {
+            setReturnMode('exams');
+            setDashboardTab('courses');
+            setHomeView('exams');
+            void refreshPracticalReport();
+          }}
+          onOpenPracticeMode={() => {
+            setReturnMode('practice');
+            setDashboardTab('courses');
+            setHomeView('practice');
+            void refreshPracticalReport();
+          }}
+          onOpenExamBuilder={() => {
+            setHomeView('builder');
+          }}
+        />
       ) : (
         <PracticalDashboard
+          mode={homeView}
+          onChangeMode={(nextMode) => {
+            if (nextMode !== 'builder') setReturnMode(nextMode);
+            setDashboardTab('courses');
+            setHomeView(nextMode);
+          }}
+          onBackHome={() => setHomeView('welcome')}
           workspaceName={workspace?.name}
           recentWorkspaces={recentWorkspaces}
           catalog={practicalCatalog}
@@ -1836,7 +1881,10 @@ export const App: React.FC = () => {
           }}
           onOpenWorkspace={() => void openWorkspace()}
           onOpenRecentWorkspace={(workspacePath) => void openRecentWorkspace(workspacePath)}
-          onStartPractical={(exercise) => void startPractical(exercise)}
+          onStartPractical={(exercise) => {
+            if (homeView !== 'builder') setReturnMode(homeView);
+            void startPractical(exercise);
+          }}
         />
       )}
     </div>
@@ -2093,6 +2141,7 @@ export const App: React.FC = () => {
                         setConfirmSubmitOpen(false);
                         setSubmissionSummaryAttempt(null);
                         setDeveloperPanelOpen(false);
+                        setHomeView(returnMode);
                         showWelcome();
                         void refreshPracticalReport();
                       }}
@@ -2234,6 +2283,7 @@ export const App: React.FC = () => {
             setActivePractical(null);
             setExamTimeRemaining(null);
             setDeveloperPanelOpen(false);
+            setHomeView(returnMode);
             setDashboardTab('report');
             showWelcome();
             void refreshPracticalReport();

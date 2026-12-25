@@ -1,14 +1,17 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ArrowLeft,
   ArrowRight,
   Award,
   BarChart3,
   BookOpen,
   Building2,
   CheckCircle2,
+  ClipboardCheck,
   Clock3,
   Code2,
   FolderOpen,
+  Hammer,
   History,
   Lock,
   Play,
@@ -65,8 +68,12 @@ export function exercisesFromCatalog(catalog: OrbitPracticalCatalog): PracticalE
 }
 
 export type DashboardTab = 'courses' | 'history' | 'report';
+export type PracticalMode = 'exams' | 'practice' | 'builder';
 
 interface Props {
+  mode: PracticalMode;
+  onChangeMode: (mode: PracticalMode) => void;
+  onBackHome: () => void;
   workspaceName?: string;
   recentWorkspaces: OrbitRecentWorkspace[];
   catalog: OrbitPracticalCatalog;
@@ -82,6 +89,9 @@ interface Props {
 }
 
 export const PracticalDashboard: React.FC<Props> = ({
+  mode,
+  onChangeMode,
+  onBackHome,
   workspaceName,
   recentWorkspaces,
   catalog,
@@ -96,7 +106,7 @@ export const PracticalDashboard: React.FC<Props> = ({
   onStartPractical
 }) => {
   const [courseFilter, setCourseFilter] = useState('All courses');
-  const [authoring, setAuthoring] = useState(false);
+  const [authoring, setAuthoring] = useState(true);
   const [editingInstitution, setEditingInstitution] = useState(false);
   const [historyFilter, setHistoryFilter] = useState('');
   const [expandedAttemptId, setExpandedAttemptId] = useState<string | null>(null);
@@ -147,6 +157,27 @@ export const PracticalDashboard: React.FC<Props> = ({
     }
     return map;
   }, [report]);
+
+  const examProgressMap = useMemo(() => {
+    const map = new Map<string, NonNullable<OrbitPracticalReport['examinationProgress']>[number]>();
+    for (const item of report?.examinationProgress ?? []) {
+      map.set(item.examinationId, item);
+    }
+    return map;
+  }, [report]);
+
+  const examRooms = useMemo(() => {
+    return catalog.examinations
+      .map((exam) => {
+        const course = catalog.courses.find((item) => item.id === exam.courseId);
+        const questions = allExercises.filter((item) => item.examinationId === exam.id);
+        const totalMarks = exam.totalMarks ?? questions.reduce((sum, item) => sum + item.marks, 0);
+        const durationMinutes = exam.durationMinutes ?? questions.reduce((sum, item) => sum + item.durationMinutes, 0);
+        const progress = examProgressMap.get(exam.id);
+        return { exam, course, questions, totalMarks, durationMinutes, progress };
+      })
+      .filter(({ course }) => courseFilter === 'All courses' || course?.title === courseFilter);
+  }, [allExercises, catalog.courses, catalog.examinations, courseFilter, examProgressMap]);
 
   const overview = report?.overview ?? {
     totalCourses: catalog.courses.length,
@@ -253,7 +284,6 @@ export const PracticalDashboard: React.FC<Props> = ({
         weight: Number(test.weight) > 0 ? Number(test.weight) : 1
       }));
 
-    const newQuestionId = crypto.randomUUID();
     onSaveCatalog({
       ...catalog,
       courses: nextCourses,
@@ -261,7 +291,7 @@ export const PracticalDashboard: React.FC<Props> = ({
       questions: [
         ...catalog.questions,
         {
-          id: newQuestionId,
+          id: crypto.randomUUID(),
           examinationId,
           topic: draft.topic.trim() || 'General',
           title: draft.title.trim(),
@@ -281,7 +311,6 @@ export const PracticalDashboard: React.FC<Props> = ({
       ]
     });
 
-    setAuthoring(false);
     setDraft({
       ...draft,
       title: '',
@@ -296,67 +325,99 @@ export const PracticalDashboard: React.FC<Props> = ({
   };
 
   const institution = catalog.institution;
+  const modeMeta: Record<PracticalMode, { eyebrow: string; title: string; subtitle: string }> = {
+    exams: {
+      eyebrow: institution?.code ? `${institution.code} · PRACTICAL EXAMS` : 'PRACTICAL EXAMS',
+      title: 'Practical Exam Rooms',
+      subtitle: institution?.name
+        ? `${institution.name} — enter a timed room to complete graded examinations.`
+        : 'Enter a timed examination room with isolated visible and hidden test grading.'
+    },
+    practice: {
+      eyebrow: institution?.code ? `${institution.code} · PRACTICE MODE` : 'PRACTICE MODE',
+      title: 'Practice Mode',
+      subtitle: 'Work through individual questions, check visible tests, and track mastery over time.'
+    },
+    builder: {
+      eyebrow: institution?.code ? `${institution.code} · EXAM BUILDER` : 'EXAM BUILDER',
+      title: 'Exam Builder',
+      subtitle: 'Configure institution details, import JSON catalogs, and author courses, exams, and hidden tests.'
+    }
+  };
+  const headerInfo = modeMeta[mode];
 
   return (
     <section className="practical-dashboard">
+      <div className="practical-topbar">
+        <button type="button" className="practical-back-home" onClick={onBackHome}>
+          <ArrowLeft size={14} /> Home
+        </button>
+        <div className="practical-mode-switcher" role="navigation" aria-label="Practical modes">
+          <button type="button" className={mode === 'exams' ? 'active' : ''} onClick={() => onChangeMode('exams')}>
+            <ClipboardCheck size={13} /> Practical Exams
+          </button>
+          <button type="button" className={mode === 'practice' ? 'active' : ''} onClick={() => onChangeMode('practice')}>
+            <BookOpen size={13} /> Practice Mode
+          </button>
+          <button type="button" className={mode === 'builder' ? 'active' : ''} onClick={() => onChangeMode('builder')}>
+            <Hammer size={13} /> Exam Builder
+          </button>
+        </div>
+      </div>
+
       <header className="practical-dashboard-header">
         <div className="practical-header-title">
           <span className="practical-eyebrow">
-            {institution?.code ? `${institution.code}` : 'ORBIT PRACTICALS'}
+            {headerInfo.eyebrow}
             {institution?.term ? ` · ${institution.term}` : ''}
           </span>
-          <h1>{institution?.name || 'Institution practicals'}</h1>
-          <p>
-            {institution?.department ? `${institution.department} · ` : ''}
-            {institution?.source === 'imported'
-              ? 'Loaded from imported institution catalog.'
-              : institution?.source === 'configured'
-                ? 'Configured institution catalog stored locally on this device.'
-                : 'Default course pack — import your institution JSON or configure course details.'}
-          </p>
+          <h1>{headerInfo.title}</h1>
+          <p>{headerInfo.subtitle}</p>
         </div>
         <div className="practical-header-actions">
-          <button
-            type="button"
-            className="practical-workspace-button"
-            onClick={() => {
-              setInstitutionDraft({
-                name: institution?.name ?? '',
-                code: institution?.code ?? '',
-                department: institution?.department ?? '',
-                term: institution?.term ?? ''
-              });
-              setEditingInstitution((value) => !value);
-              setAuthoring(false);
-            }}
-          >
-            <Building2 size={14} /> Institution
-          </button>
-          <button type="button" className="practical-workspace-button" onClick={onImportCatalog}>
-            <Upload size={14} /> Import catalog
-          </button>
-          <button
-            type="button"
-            className="practical-workspace-button"
-            onClick={() => {
-              setDraft((prev) => ({
-                ...prev,
-                courseId: catalog.courses[0]?.id ?? '__new__',
-                examinationId: catalog.examinations[0]?.id ?? '__new__'
-              }));
-              setAuthoring((value) => !value);
-              setEditingInstitution(false);
-            }}
-          >
-            <Plus size={14} /> Author question
-          </button>
+          {mode === 'builder' && (
+            <>
+              <button
+                type="button"
+                className="practical-workspace-button"
+                onClick={() => {
+                  setInstitutionDraft({
+                    name: institution?.name ?? '',
+                    code: institution?.code ?? '',
+                    department: institution?.department ?? '',
+                    term: institution?.term ?? ''
+                  });
+                  setEditingInstitution((value) => !value);
+                }}
+              >
+                <Building2 size={14} /> Institution
+              </button>
+              <button type="button" className="practical-workspace-button" onClick={onImportCatalog}>
+                <Upload size={14} /> Import catalog
+              </button>
+              <button
+                type="button"
+                className="practical-workspace-button"
+                onClick={() => {
+                  setDraft((prev) => ({
+                    ...prev,
+                    courseId: catalog.courses[0]?.id ?? '__new__',
+                    examinationId: catalog.examinations[0]?.id ?? '__new__'
+                  }));
+                  setAuthoring((value) => !value);
+                }}
+              >
+                <Plus size={14} /> {authoring ? 'Hide form' : 'New question'}
+              </button>
+            </>
+          )}
           <button type="button" className="practical-workspace-button" onClick={onOpenWorkspace}>
             <FolderOpen size={14} /> {workspaceName || 'Open workspace'}
           </button>
         </div>
       </header>
 
-      {editingInstitution && (
+      {mode === 'builder' && editingInstitution && (
         <form
           className="practical-authoring"
           onSubmit={(event) => {
@@ -393,7 +454,7 @@ export const PracticalDashboard: React.FC<Props> = ({
         </form>
       )}
 
-      {authoring && (
+      {mode === 'builder' && authoring && (
         <form
           className="practical-authoring practical-authoring-extended"
           onSubmit={(event) => {
@@ -541,7 +602,6 @@ export const PracticalDashboard: React.FC<Props> = ({
           </div>
 
           <div className="practical-authoring-actions practical-span-full">
-            <button type="button" className="practical-workspace-button" onClick={() => setAuthoring(false)}>Cancel</button>
             <button type="submit" className="practical-start-button">Save question</button>
           </div>
         </form>
@@ -578,24 +638,131 @@ export const PracticalDashboard: React.FC<Props> = ({
         </article>
       </div>
 
-      <nav className="practical-dashboard-tabs" role="tablist" aria-label="Practical dashboard sections">
-        <button type="button" role="tab" aria-selected={activeTab === 'courses'} className={activeTab === 'courses' ? 'active' : ''} onClick={() => onChangeTab('courses')}>
-          <Code2 size={14} /> Courses &amp; Exams
-        </button>
-        <button type="button" role="tab" aria-selected={activeTab === 'history'} className={activeTab === 'history' ? 'active' : ''} onClick={() => onChangeTab('history')}>
-          <History size={14} /> Attempt History ({attempts.length})
-        </button>
-        <button type="button" role="tab" aria-selected={activeTab === 'report'} className={activeTab === 'report' ? 'active' : ''} onClick={() => onChangeTab('report')}>
-          <BarChart3 size={14} /> Performance Report
-        </button>
-      </nav>
+      {mode !== 'builder' && (
+        <nav className="practical-dashboard-tabs" role="tablist" aria-label="Practical dashboard sections">
+          <button type="button" role="tab" aria-selected={activeTab === 'courses'} className={activeTab === 'courses' ? 'active' : ''} onClick={() => onChangeTab('courses')}>
+            {mode === 'exams' ? <><ClipboardCheck size={14} /> Exam Rooms</> : <><Code2 size={14} /> Practice Questions</>}
+          </button>
+          <button type="button" role="tab" aria-selected={activeTab === 'history'} className={activeTab === 'history' ? 'active' : ''} onClick={() => onChangeTab('history')}>
+            <History size={14} /> Attempt History ({attempts.length})
+          </button>
+          <button type="button" role="tab" aria-selected={activeTab === 'report'} className={activeTab === 'report' ? 'active' : ''} onClick={() => onChangeTab('report')}>
+            <BarChart3 size={14} /> Performance Report
+          </button>
+        </nav>
+      )}
 
-      {activeTab === 'courses' && (
+      {mode === 'builder' && (
         <>
           <div className="practical-list-heading">
             <div>
-              <h2>Examination questions</h2>
+              <h2>Catalog overview</h2>
               <span>{catalog.courses.length} course{catalog.courses.length === 1 ? '' : 's'} · {catalog.examinations.length} examination{catalog.examinations.length === 1 ? '' : 's'} · {allExercises.length} question{allExercises.length === 1 ? '' : 's'}</span>
+            </div>
+            <label>
+              Course
+              <select value={courseFilter} onChange={(event) => setCourseFilter(event.target.value)}>
+                <option>All courses</option>
+                {catalog.courses.map((item) => <option key={item.id}>{item.title}</option>)}
+              </select>
+            </label>
+          </div>
+          <div className="practical-exercise-list">
+            {filteredExercises.map((exercise) => (
+              <article className="practical-exercise-card" key={exercise.id}>
+                <div className="practical-exercise-icon"><Code2 size={17} /></div>
+                <div className="practical-exercise-content">
+                  <div className="practical-exercise-meta">
+                    <span>{exercise.courseCode ? `${exercise.courseCode} · ` : ''}{exercise.course}</span>
+                    <span>{exercise.examinationCode ? `${exercise.examinationCode} · ` : ''}{exercise.examination}</span>
+                  </div>
+                  <h3>{exercise.title}</h3>
+                  <div className="practical-exercise-details">
+                    <span>{exercise.level}</span>
+                    <span>{exercise.marks} marks</span>
+                    <span>{exercise.visibleTests.length} visible</span>
+                    <span><Lock size={11} /> {exercise.hiddenTestCount ?? 0} hidden</span>
+                  </div>
+                </div>
+                <button type="button" className="practical-start-button" onClick={() => onStartPractical(exercise)}>
+                  <Play size={14} /> Preview <ArrowRight size={13} />
+                </button>
+              </article>
+            ))}
+          </div>
+        </>
+      )}
+
+      {mode === 'exams' && activeTab === 'courses' && (
+        <>
+          <div className="practical-list-heading">
+            <div>
+              <h2>Available exam rooms</h2>
+              <span>Select an examination to enter the timed practical workspace.</span>
+            </div>
+            <label>
+              Course
+              <select value={courseFilter} onChange={(event) => setCourseFilter(event.target.value)}>
+                <option>All courses</option>
+                {catalog.courses.map((item) => <option key={item.id}>{item.title}</option>)}
+              </select>
+            </label>
+          </div>
+
+          <div className="practical-exercise-list">
+            {examRooms.map(({ exam, course, questions, totalMarks, durationMinutes, progress }) => {
+              const firstQuestion = questions[0];
+              const badge = progress?.completed
+                ? 'Completed'
+                : progress && progress.attemptedQuestions > 0
+                  ? `${progress.completedQuestions}/${progress.totalQuestions} passed`
+                  : 'Ready';
+              return (
+                <article className="practical-exercise-card" key={exam.id}>
+                  <div className={`practical-exercise-icon ${progress?.completed ? 'passed' : ''}`}>
+                    {progress?.completed ? <CheckCircle2 size={17} /> : <ClipboardCheck size={17} />}
+                  </div>
+                  <div className="practical-exercise-content">
+                    <div className="practical-exercise-meta">
+                      <span>{course?.code ? `${course.code} · ` : ''}{course?.title ?? 'Course'}</span>
+                      <span>{exam.code ?? 'EXAM'}</span>
+                    </div>
+                    <h3>{exam.title}</h3>
+                    <p>{exam.instructions || 'Complete all examination questions before the timer expires.'}</p>
+                    <div className="practical-exercise-details">
+                      <span>{questions.length} question{questions.length === 1 ? '' : 's'}</span>
+                      <span><Clock3 size={12} /> {durationMinutes} min</span>
+                      <span>{totalMarks} marks</span>
+                      <span>Pass {exam.passPercentage ?? 60}%</span>
+                      <span className={`practical-progress-badge ${progress?.completed ? 'passed' : progress?.attemptedQuestions ? 'attempted' : 'not_started'}`}>
+                        {badge}
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="practical-start-button"
+                    disabled={!firstQuestion}
+                    onClick={() => firstQuestion && onStartPractical(firstQuestion)}
+                  >
+                    <Play size={14} /> Enter room <ArrowRight size={13} />
+                  </button>
+                </article>
+              );
+            })}
+            {!examRooms.length && (
+              <p className="practical-empty-state">No examinations match this course filter. Open Exam Builder to create or import one.</p>
+            )}
+          </div>
+        </>
+      )}
+
+      {mode === 'practice' && activeTab === 'courses' && (
+        <>
+          <div className="practical-list-heading">
+            <div>
+              <h2>Practice questions</h2>
+              <span>{catalog.courses.length} course{catalog.courses.length === 1 ? '' : 's'} · {allExercises.length} question{allExercises.length === 1 ? '' : 's'}</span>
             </div>
             <label>
               Course
@@ -642,13 +809,13 @@ export const PracticalDashboard: React.FC<Props> = ({
               );
             })}
             {!filteredExercises.length && (
-              <p className="practical-empty-state">No examination questions match this filter.</p>
+              <p className="practical-empty-state">No practice questions match this filter.</p>
             )}
           </div>
         </>
       )}
 
-      {activeTab === 'history' && (
+      {mode !== 'builder' && activeTab === 'history' && (
         <section className="practical-history-section">
           <div className="practical-list-heading">
             <div>
@@ -714,7 +881,7 @@ export const PracticalDashboard: React.FC<Props> = ({
         </section>
       )}
 
-      {activeTab === 'report' && (
+      {mode !== 'builder' && activeTab === 'report' && (
         <section className="practical-report-section">
           <div className="practical-report-grid">
             <div className="practical-report-card">
