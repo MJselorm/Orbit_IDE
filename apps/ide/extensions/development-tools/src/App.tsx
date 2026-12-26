@@ -49,6 +49,9 @@ const AssistantPanel = React.lazy(() =>
 const MonacoEditorView = React.lazy(() =>
   import('./components/MonacoEditorView').then(({ MonacoEditorView: Editor }) => ({ default: Editor }))
 );
+const NotebookEditorView = React.lazy(() =>
+  import('./components/NotebookEditorView').then(({ NotebookEditorView: Editor }) => ({ default: Editor }))
+);
 const SAMPLE_FILE: WorkspaceFile = {
   path: SAMPLE_TAB_ID,
   name: 'welcome.ts',
@@ -1791,24 +1794,33 @@ export const App: React.FC = () => {
             ))}
           </div>
           <React.Suspense fallback={<div className="editor-loading" aria-live="polite">Loading editor…</div>}>
-            <MonacoEditorView
-              projectId={workspace?.id ?? 'no-workspace'}
-              file={file}
-              theme={theme}
-              minimap={minimap}
-              breakpointLines={breakpointsByPath[file.path] ?? []}
-              onToggleBreakpoint={toggleBreakpoint}
-              targetLine={group === 'primary' ? targetLine : undefined}
-              onContentChange={onContentChange}
-              onCursorChange={(line, column) => {
-                setCursorPos({ line, column });
-              }}
-              onFocus={() => setActiveGroup(group)}
-              onSelectionChange={setEditorSelection}
-              workspaceFiles={languageWorkspaceFiles}
-              onDiagnosticCountChange={setDiagnosticCount}
-              onLanguageServerError={showToast}
-            />
+            {file.name.toLowerCase().endsWith('.ipynb') ? (
+              <NotebookEditorView
+                file={file}
+                theme={theme}
+                onContentChange={onContentChange}
+                onFocus={() => setActiveGroup(group)}
+              />
+            ) : (
+              <MonacoEditorView
+                projectId={workspace?.id ?? 'no-workspace'}
+                file={file}
+                theme={theme}
+                minimap={minimap}
+                breakpointLines={breakpointsByPath[file.path] ?? []}
+                onToggleBreakpoint={toggleBreakpoint}
+                targetLine={group === 'primary' ? targetLine : undefined}
+                onContentChange={onContentChange}
+                onCursorChange={(line, column) => {
+                  setCursorPos({ line, column });
+                }}
+                onFocus={() => setActiveGroup(group)}
+                onSelectionChange={setEditorSelection}
+                workspaceFiles={languageWorkspaceFiles}
+                onDiagnosticCountChange={setDiagnosticCount}
+                onLanguageServerError={showToast}
+              />
+            )}
           </React.Suspense>
         </>
       ) : homeView === 'welcome' ? (

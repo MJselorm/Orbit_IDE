@@ -47,5 +47,9 @@
     "react-dom": "^19.3.1",
     "typescript-language-server": "^6.1.0",
     "typescript-lsp-runtime": "npm:typescript@^6.0.3"
+  },
+  "allowScripts": {
+    "electron@39.8.10": true,
+    "node-pty@1.1.0": true
   }
 }

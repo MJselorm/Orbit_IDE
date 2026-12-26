@@ -1821,6 +1821,232 @@ button {
   color: var(--text-muted);
 }
 
+.notebook-view {
+  min-height: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg-editor);
+}
+
+.notebook-toolbar {
+  min-height: 34px;
+  flex: 0 0 34px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-muted);
+  background: var(--bg-chrome);
+  font-size: 11px;
+}
+
+.notebook-toolbar-actions,
+.notebook-cell-actions {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.notebook-toolbar-actions button,
+.notebook-cell-actions button {
+  min-width: 25px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 0 5px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  color: var(--text-muted);
+}
+
+.notebook-toolbar-actions button:hover,
+.notebook-cell-actions button:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  color: var(--text-bright);
+  background: var(--bg-hover);
+}
+
+.notebook-cell-actions button:disabled {
+  cursor: default;
+  opacity: 0.35;
+}
+
+.notebook-cells {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  padding: 18px 20px 60px 10px;
+}
+
+.notebook-cell {
+  position: relative;
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  gap: 8px;
+  margin: 0 0 12px;
+}
+
+.notebook-prompt {
+  padding-top: 12px;
+  color: var(--accent);
+  font: 10px/1.5 'JetBrains Mono', Consolas, monospace;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.notebook-cell-body {
+  position: relative;
+  min-width: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
+  background: var(--bg-input);
+  overflow: hidden;
+}
+
+.notebook-cell:focus-within .notebook-cell-body {
+  border-color: var(--accent);
+  box-shadow: inset 3px 0 var(--accent);
+}
+
+.notebook-cell-actions {
+  position: absolute;
+  top: 4px;
+  right: 5px;
+  z-index: 4;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.notebook-cell:hover .notebook-cell-actions,
+.notebook-cell:focus-within .notebook-cell-actions {
+  opacity: 1;
+}
+
+.notebook-cell-actions button {
+  height: 22px;
+  min-width: 22px;
+  padding: 0 4px;
+  background: var(--bg-editor);
+}
+
+.notebook-cell-actions button[aria-label="Edit Markdown"] {
+  color: var(--accent);
+}
+
+.notebook-code-editor {
+  width: 100%;
+  min-height: 42px;
+}
+
+.notebook-code-editor .monaco-editor,
+.notebook-code-editor .monaco-editor-background,
+.notebook-code-editor .margin {
+  background: var(--bg-input) !important;
+}
+
+.notebook-markdown-cell .notebook-cell-body {
+  border-color: transparent;
+  background: transparent;
+  overflow: visible;
+}
+
+.notebook-markdown-preview {
+  min-height: 30px;
+  padding: 8px 12px;
+  color: var(--text);
+}
+
+.notebook-markdown-preview .ai-markdown > :first-child {
+  margin-top: 0;
+}
+
+.notebook-markdown-preview .ai-markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.notebook-markdown-editor {
+  width: 100%;
+  min-height: 100px;
+  padding: 12px;
+  resize: vertical;
+  border: 1px solid var(--accent);
+  outline: 0;
+  background: var(--bg-input);
+  font: 13px/1.6 'JetBrains Mono', Consolas, monospace;
+}
+
+.notebook-outputs {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px 12px 48px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-editor);
+}
+
+.notebook-output-text {
+  margin: 0;
+  overflow: auto;
+  color: var(--text);
+  font: 12px/1.55 'JetBrains Mono', Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.notebook-output-error {
+  color: #e68787;
+}
+
+.notebook-output-image {
+  max-width: 100%;
+  height: auto;
+  object-fit: contain;
+  object-position: left;
+}
+
+.notebook-empty,
+.notebook-empty-cell {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.notebook-empty {
+  padding: 28px;
+  text-align: center;
+}
+
+.notebook-invalid {
+  min-height: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.notebook-invalid-message {
+  padding: 9px 12px;
+  color: #e68787;
+  background: var(--bg-chrome);
+  border-bottom: 1px solid var(--border);
+}
+
+.notebook-invalid textarea {
+  min-height: 0;
+  flex: 1;
+  padding: 12px;
+  resize: none;
+  border: 0;
+  outline: 0;
+  background: var(--bg-editor);
+  color: var(--text);
+  font: 13px/1.55 'JetBrains Mono', Consolas, monospace;
+  white-space: pre;
+}
+
 .extension-lifecycle-note,
 .extension-item > span {
   color: var(--text-muted);
