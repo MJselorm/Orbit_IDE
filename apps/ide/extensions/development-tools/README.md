@@ -8,16 +8,24 @@ From this directory:
 
 ```powershell
 npm install
+npm run typecheck
+npm test
 npm run build
 npm start
 ```
 
-`npm run test:workspace` runs the focused file-access tests.
-`npm run test:git` runs the focused Git integration tests.
-`npm run test:debug` runs the focused Node.js debug adapter tests.
-`npm run test:ai` runs the AI service, provider adapter, and Markdown parser tests.
-`npm run test:recovery` checks atomic workspace-state persistence.
-`npm run test:security` checks renderer navigation and external-link URL restrictions.
+`npm run dev` starts Vite only; it does not launch Electron. For a development renderer, run `npm run dev -- --host 127.0.0.1 --strictPort` in one PowerShell window, then in a second window set `$env:VITE_DEV_SERVER_URL = "http://127.0.0.1:5173"` and run `npm start`. To exercise the built renderer, run `npm run build` followed by `npm start`. Do not launch Electron through an alternate executable path.
+
+`npm test` runs the complete desktop Node test suite. Focused commands:
+
+- `npm run test:workspace` — focused file-access tests.
+- `npm run test:git` — focused Git integration tests.
+- `npm run test:debug` — focused Node.js debug adapter tests.
+- `npm run test:ai` — AI service, provider adapter, and Markdown parser tests.
+- `npm run test:recovery` — atomic workspace-state persistence.
+- `npm run test:security` — renderer navigation and child-process credential filtering.
+
+The latest live launch attempt created an Electron window but did not render the UI; the renderer exited with an out-of-memory diagnostic. Automated checks do not substitute for a successful live desktop workflow. See the dated [E2E report](../../../../E2E_TEST_REPORT.md). The current package scripts build and launch the app locally; they do not create a signed installer or production distribution.
 
 ## File operations
 
@@ -35,15 +43,25 @@ Open the **Source Control** view to detect the current Git repository and branch
 
 ## Code execution
 
-Use **Run: Run Active File** in the command palette or `Ctrl+F5` to execute the active workspace file; output and errors stream to the Developer Panel's **Output** view. The output toolbar supports rerunning, copying, clearing, and stopping a run. While a program is running, use the input box to send it newline-terminated standard input. Completed runs report their exit status and duration. `F5` starts the existing JavaScript debugger and `Shift+F5` stops the active run. Orbit detects Python, Node.js/npm/TypeScript, Java/JDK, and GCC/Clang toolchains on the system PATH. It runs `.py`, `.js`/`.mjs`/`.cjs`, `.ts`/`.tsx`, `.java`, `.c`, and common C++ file types. TypeScript runs only through a project-local `tsx` or `ts-node` executable; it never downloads or globally installs a runner automatically. Java files are compiled and launched; C/C++ files are compiled to a temporary executable that is removed after the run. Runs are stopped on workspace changes, workspace close, and app shutdown. On Windows, stopping a run terminates the spawned process tree to avoid leaving child processes behind.
+Use **Run: Run Active File** in the command palette or `Ctrl+F5` to execute the active workspace file; output and errors stream to the Developer Panel's **Output** view. The output toolbar supports rerunning, copying, clearing, and stopping a run. While a program is running, use the input box to send it newline-terminated standard input. Completed runs report their exit status and duration. `F5` starts the existing JavaScript debugger and `Shift+F5` stops the active run. Ordinary execution supports `.py`, `.js`/`.mjs`/`.cjs`, `.ts`/`.tsx`, `.java`, `.c`, and common C++ file types when the corresponding runtime/compiler is on `PATH`; TypeScript additionally requires a project-local `tsx` or `ts-node`. This runtime list is separate from grading support: practical grading is Python-only. Java files are compiled and launched; C/C++ files are compiled to a temporary executable that is removed after the run. Runs are stopped on workspace changes, workspace close, and app shutdown. On Windows, stopping a run terminates the spawned process tree. Credential-like environment variables are filtered from ordinary runs, debugger children, and terminal shells. This is defense in depth, not a sandbox: code still runs with the desktop user's OS permissions and may read files available to that account.
 
 ## Programming practicals
 
-The default Welcome tab is a practical dashboard with a small starter catalog, course filtering, workspace shortcuts, and recent workspaces. Choose an exercise with an open workspace to create or reopen its Python starter file. The practical question appears beside the existing Monaco editor and includes the statement, constraints, sample input/output, marks, grading criteria, and a countdown. The existing Developer Panel Output view runs the saved solution and accepts standard input. Edits are autosaved while a practical is active.
+The default Welcome tab exposes a practical dashboard backed by a bundled/importable catalog saved as `practical-catalog.json` in Electron's per-user data directory. The builder can create local courses, exams, Python questions, starter files, and visible/hidden cases. Opening a question creates or reopens its workspace files; edits autosave while active. Visible cases can be evaluated manually; confirmed or time-expired submission evaluates hidden cases, records a per-question attempt, and computes local reports in `practical-attempts.json`.
 
-This is an initial UI and workflow foundation, not a complete examination system. The catalog and progress figures are local placeholders; course/question authoring, hidden and visible test evaluation, scoring, submission confirmation, persistent attempts, result reports, and multi-question navigation are not implemented. The Submit control is disabled until a grading/submission service exists. The timer is an in-app countdown and does not submit work on expiry.
+This is a local prototype, not a secure or networked examination system:
 
-The practical flow reuses `MonacoEditorView`, workspace file creation and persistence through `orbitBridge`, existing runtime detection and `runProgram`, and the `DeveloperPanel` Output/Terminal views. It does not introduce another editor or execution backend.
+- Room lookup matches the local exam ID/code only. For password-marked rooms, the UI requires non-empty text but does not compare or authenticate the password; it explicitly describes verification as future work.
+- The displayed exam duration is not passed into the timer. A room starts with the first question's duration; navigation preserves that countdown.
+- Attempts and reports exist only in the current desktop profile. The room, submission, and report flows do not call the FastAPI assessment endpoints or Neon/Postgres.
+- Automated grading executes Python only. It uses a temporary directory, reduced environment, a 3-second timeout, and output limits; it is not an OS-level sandbox. Do not run untrusted code in a profile/workspace containing secrets.
+- The grading, timer, submission, and reports are implemented in code and covered by focused tests, but the latest Electron renderer failure prevented live UI verification.
+
+The practical flow reuses `MonacoEditorView`, workspace file APIs through `orbitBridge`, ordinary runtime detection/execution, and the `DeveloperPanel` Output/Terminal views. Practical grading is a separate Python-only evaluator and must not be conflated with ordinary multi-language execution.
+
+## Authentication and persistence status
+
+`NeonAuthPanel` supports Neon Auth email sign-in and account creation. Vite generates its Auth URL from repository-root `NEON_AUTH_BASE_URL` and adds that exact origin to the renderer's `connect-src` policy; without it, Electron's Content Security Policy blocks auth requests. The app does not currently restore or display an Auth session, protect routes, or apply roles. The FastAPI assessment routes and migrated Neon tables are separate foundations: Electron starts that service with profile-local SQLite and the practical UI does not call its assessment endpoints. See the repository [database architecture](../../../../docs/architecture/database.md) for the exact data map and a migration proposal; no schema migration was performed for this audit.
 
 ## Temporarily hidden AI sidebar
 
@@ -54,6 +72,10 @@ The default layout does not mount `AssistantPanel` (which contains the Chat and 
 Orbit configures Monaco's TypeScript/JavaScript language worker with project-wide source models and Node-style module resolution. For `.ts`, `.tsx`, `.js`, and `.jsx` files, this enables completion and auto-import suggestions, hover details, Go to Definition (`F12`), Find References (`Shift+F12`), Rename Symbol (`F2`), semantic diagnostics, and document formatting (`Shift+Alt+F`). The Problems view reports the marker count for the active file. External language-server processes for other languages are intentionally not started yet; that remains the LSP integration follow-up.
 
 The LSP foundation currently includes a bounded JSON-RPC `Content-Length` transport helper with focused framing tests (`npm run test:lsp`). It does not launch a server, read workspace server configuration, or provide external-server language features. Those remain gated on explicit server trust/approval, lifecycle, document synchronization, and Monaco provider integration.
+
+## Bundle size and loading
+
+The current app already lazy-loads `MonacoEditorView` and the Assistant panel. The latest production build measured the initial JavaScript at 853.61 kB raw / 237.32 kB gzip, the Monaco view at 4,101.88 kB / 1,048.22 kB gzip, and the separate TypeScript worker at 6,963.02 kB raw. Vite continues to warn about chunks over 500 kB; the worker is emitted separately and should not be manually split without testing Monaco worker resolution and TypeScript features. The configuration's `__dirname` compatibility warning was removed by resolving the config directory from `import.meta.url`. Further page-level lazy loading should be driven by cold-start profiling and verified in the packaged desktop app, not inferred to fix the current renderer OOM.
 
 ## Debugging
 
@@ -72,7 +94,7 @@ metadata-only and cannot execute code until an isolation and permission-enforcem
 
 ## AI assistant
 
-For OpenRouter, copy the repository-root `.env.example` to `.env` and set `OPENROUTER_API_KEY`, then restart Orbit. Electron loads this file in the main process; the key is not exposed to the renderer or child processes, and Orbit selects OpenRouter with `meta/muse-ember-1.1:free` by default. The AI Assistant model menu offers Muse Ember 1.1 (free) and NVIDIA Nemotron 3.5 Super VL (free). Switching models saves the selection for the next response without starting a new conversation or clearing previous turns. An environment key takes precedence over a key saved in provider settings. OpenRouter uses `https://openrouter.ai/api/v1`. OpenAI, Anthropic, Google Gemini, and local OpenAI-compatible adapters remain available in the service. The local adapter defaults to Ollama at `http://127.0.0.1:11434/v1`; local endpoints are restricted to loopback addresses. The panel streams responses and saves conversation history. Keys entered in provider settings are encrypted with Electron `safeStorage`; environment keys remain in the ignored local `.env` file and are only read by the main process. Provider requests require valid credentials and network access (except local models); no live provider call is made by the automated test suite.
+For OpenRouter, copy the repository-root `.env.example` to `.env` and set `OPENROUTER_API_KEY`, then restart Orbit. Electron loads this file in the main process; the key is not exposed to the renderer or passed in spawned child-process environments. Orbit selects OpenRouter with `meta/muse-ember-1.1:free` by default. The AI Assistant model menu offers Muse Ember 1.1 (free) and NVIDIA Nemotron 3.5 Super VL (free). Switching models saves the selection for the next response without starting a new conversation or clearing previous turns. An environment key takes precedence over a key saved in provider settings. OpenRouter uses `https://openrouter.ai/api/v1`. OpenAI, Anthropic, Google Gemini, and local OpenAI-compatible adapters remain available in the service. The local adapter defaults to Ollama at `http://127.0.0.1:11434/v1`; local endpoints are restricted to loopback addresses. The panel streams responses and saves conversation history. Keys entered in provider settings are encrypted with Electron `safeStorage`; environment keys remain in the ignored local `.env` file and are only read by the main process. Provider requests require valid credentials and network access (except local models); no live provider call is made by the automated test suite. Because workspace execution is not sandboxed, never execute untrusted code in a workspace where it can read secret files.
 
 The adapters use OpenAI Chat Completions-compatible streaming for OpenAI, OpenRouter, and local servers, Anthropic Messages streaming for Anthropic, and Gemini `streamGenerateContent` for Google. Token usage is recorded when the provider includes it in its response. Project context is opt-in and assembles a bounded workspace outline, dependency manifests, Markdown documentation, and prompt-relevant code matches while excluding environment and credential files. A selected editor range is offered as a context toggle. Context is only sent when enabled or attached, and is persisted with the corresponding conversation turn.
 

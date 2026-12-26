@@ -48,6 +48,17 @@ async function createClient(t, fetchImpl) {
 }
 
 test("starts the service on loopback with an ephemeral auth token and sends authenticated requests", async (t) => {
+  const previousDatabaseUrl = process.env.DATABASE_URL;
+  const previousDirectDatabaseUrl = process.env.DATABASE_URL_UNPOOLED;
+  t.after(() => {
+    if (previousDatabaseUrl === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = previousDatabaseUrl;
+    if (previousDirectDatabaseUrl === undefined) delete process.env.DATABASE_URL_UNPOOLED;
+    else process.env.DATABASE_URL_UNPOOLED = previousDirectDatabaseUrl;
+  });
+  process.env.DATABASE_URL = "postgresql://app-user:placeholder@db.example/orbit";
+  process.env.DATABASE_URL_UNPOOLED = "postgresql://app-user:placeholder@db.example/orbit";
+
   const requests = [];
   const { client, child, launches } = await createClient(t, async (url, options) => {
     requests.push({ url, options });
@@ -70,6 +81,8 @@ test("starts the service on loopback with an ephemeral auth token and sends auth
   assert.equal(args.slice(-2).join(" "), "--log-level warning");
   assert.equal(options.env.ORBIT_AGENT_API_TOKEN.length >= 32, true);
   assert.equal(options.env.OPENROUTER_API_KEY, undefined);
+  assert.equal(options.env.DATABASE_URL, undefined);
+  assert.equal(options.env.DATABASE_URL_UNPOOLED, undefined);
   assert.match(options.env.ORBIT_AGENT_DATABASE_URL, /^sqlite:\/\/\//);
   assert.equal(requests[0].options.headers.Authorization, `Bearer ${options.env.ORBIT_AGENT_API_TOKEN}`);
   assert.match(requests[0].url, /^http:\/\/127\.0\.0\.1:\d+\/api\/v1\/health$/);

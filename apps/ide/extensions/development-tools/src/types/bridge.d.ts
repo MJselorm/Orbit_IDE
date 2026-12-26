@@ -6,6 +6,13 @@ export interface OrbitAppInfo {
   platform: string;
 }
 
+export interface OrbitAuthSession {
+  access_token: string;
+  refresh_token: string;
+  expires_at?: number;
+  [key: string]: unknown;
+}
+
 export interface AIProvider {
   id: string;
   name: string;
@@ -241,6 +248,9 @@ export interface OrbitBridge {
     node: string;
   };
   getAppInfo: () => Promise<OrbitAppInfo>;
+  getAuthSession: () => Promise<OrbitAuthSession | null>;
+  saveAuthSession: (session: OrbitAuthSession) => Promise<void>;
+  clearAuthSession: () => Promise<void>;
   readDiagnostics: (limit?: number) => Promise<Array<{ at: string; event: string; payload: Record<string, unknown> }>>;
   readProjectMemory: () => Promise<string[]>;
   addProjectMemory: (entry: string) => Promise<string[]>;
@@ -467,6 +477,8 @@ export interface OrbitPracticalExamination {
   totalMarks?: number;
   passPercentage?: number;
   instructions?: string;
+  /** Display-only until room access is backed by the service. */
+  requiresPassword?: boolean;
 }
 
 export interface OrbitPracticalQuestion {

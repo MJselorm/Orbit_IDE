@@ -16,6 +16,7 @@ import {
   Lock,
   Play,
   Plus,
+  Search,
   Target,
   Trash2,
   Upload
@@ -28,6 +29,7 @@ import type {
   OrbitRecentWorkspace
 } from '../types/bridge';
 import { formatDuration } from '../utils/examLayout';
+import { pastQuestions } from '../data/pastQuestions';
 
 export interface PracticalExercise {
   id: string;
@@ -67,7 +69,7 @@ export function exercisesFromCatalog(catalog: OrbitPracticalCatalog): PracticalE
   });
 }
 
-export type DashboardTab = 'courses' | 'history' | 'report';
+export type DashboardTab = 'courses' | 'past' | 'history' | 'report';
 export type PracticalMode = 'exams' | 'practice' | 'builder';
 
 interface Props {
@@ -110,6 +112,10 @@ export const PracticalDashboard: React.FC<Props> = ({
   const [editingInstitution, setEditingInstitution] = useState(false);
   const [historyFilter, setHistoryFilter] = useState('');
   const [expandedAttemptId, setExpandedAttemptId] = useState<string | null>(null);
+  const [roomId, setRoomId] = useState('');
+  const [roomPassword, setRoomPassword] = useState('');
+  const [searchedRoomId, setSearchedRoomId] = useState<string | null>(null);
+  const [selectedPastQuestionId, setSelectedPastQuestionId] = useState<string | null>(null);
 
   const [institutionDraft, setInstitutionDraft] = useState({
     name: catalog.institution?.name ?? '',
@@ -178,6 +184,12 @@ export const PracticalDashboard: React.FC<Props> = ({
       })
       .filter(({ course }) => courseFilter === 'All courses' || course?.title === courseFilter);
   }, [allExercises, catalog.courses, catalog.examinations, courseFilter, examProgressMap]);
+
+  const searchedRoom = useMemo(() => {
+    const query = searchedRoomId?.trim().toLowerCase();
+    if (!query) return null;
+    return examRooms.find(({ exam }) => exam.id.toLowerCase() === query || exam.code?.toLowerCase() === query) ?? null;
+  }, [examRooms, searchedRoomId]);
 
   const overview = report?.overview ?? {
     totalCourses: catalog.courses.length,
@@ -643,6 +655,11 @@ export const PracticalDashboard: React.FC<Props> = ({
           <button type="button" role="tab" aria-selected={activeTab === 'courses'} className={activeTab === 'courses' ? 'active' : ''} onClick={() => onChangeTab('courses')}>
             {mode === 'exams' ? <><ClipboardCheck size={14} /> Exam Rooms</> : <><Code2 size={14} /> Practice Questions</>}
           </button>
+          {mode === 'practice' && (
+            <button type="button" role="tab" aria-selected={activeTab === 'past'} className={activeTab === 'past' ? 'active' : ''} onClick={() => onChangeTab('past')}>
+              <History size={14} /> Past Questions
+            </button>
+          )}
           <button type="button" role="tab" aria-selected={activeTab === 'history'} className={activeTab === 'history' ? 'active' : ''} onClick={() => onChangeTab('history')}>
             <History size={14} /> Attempt History ({attempts.length})
           </button>
@@ -695,6 +712,47 @@ export const PracticalDashboard: React.FC<Props> = ({
 
       {mode === 'exams' && activeTab === 'courses' && (
         <>
+          <form
+            className="practical-room-search"
+            onSubmit={(event) => {
+              event.preventDefault();
+              setSearchedRoomId(roomId);
+            }}
+          >
+            <div>
+              <span className="practical-eyebrow">ROOM ACCESS</span>
+              <h2>Find a practical exam room</h2>
+              <p>Enter the room ID supplied by your instructor. Password verification will be connected later.</p>
+            </div>
+            <label>
+              Room ID
+              <input required placeholder="e.g. cs102-lab-1 or LAB-01" value={roomId} onChange={(event) => setRoomId(event.target.value)} />
+            </label>
+            {searchedRoom?.exam.requiresPassword && (
+              <label>
+                Room password
+                <input type="password" placeholder="Enter room password" value={roomPassword} onChange={(event) => setRoomPassword(event.target.value)} />
+              </label>
+            )}
+            <button type="submit" className="practical-start-button"><Search size={14} /> Find room</button>
+            {searchedRoomId && !searchedRoom && <p className="practical-room-search-message">No room matches that ID. Check the ID and try again.</p>}
+            {searchedRoom && (
+              <div className="practical-room-search-result">
+                <p className="practical-room-search-message success">
+                  Room found: <b>{searchedRoom.exam.title}</b>. {searchedRoom.exam.requiresPassword ? 'Enter a password to continue.' : 'This room is open.'}
+                </p>
+                <button
+                  type="button"
+                  className="practical-start-button"
+                  disabled={!searchedRoom.questions[0] || (searchedRoom.exam.requiresPassword && !roomPassword.trim())}
+                  title={searchedRoom.exam.requiresPassword && !roomPassword.trim() ? 'Enter a password to continue' : undefined}
+                  onClick={() => searchedRoom.questions[0] && onStartPractical(searchedRoom.questions[0])}
+                >
+                  <Play size={14} /> Enter found room <ArrowRight size={13} />
+                </button>
+              </div>
+            )}
+          </form>
           <div className="practical-list-heading">
             <div>
               <h2>Available exam rooms</h2>
@@ -734,6 +792,7 @@ export const PracticalDashboard: React.FC<Props> = ({
                       <span><Clock3 size={12} /> {durationMinutes} min</span>
                       <span>{totalMarks} marks</span>
                       <span>Pass {exam.passPercentage ?? 60}%</span>
+                      {exam.requiresPassword && <span><Lock size={11} /> Password required</span>}
                       <span className={`practical-progress-badge ${progress?.completed ? 'passed' : progress?.attemptedQuestions ? 'attempted' : 'not_started'}`}>
                         {badge}
                       </span>
@@ -813,6 +872,45 @@ export const PracticalDashboard: React.FC<Props> = ({
             )}
           </div>
         </>
+      )}
+
+      {mode === 'practice' && activeTab === 'past' && (
+        <section className="practical-past-section">
+          <div className="practical-list-heading">
+            <div>
+              <h2>Past practice questions</h2>
+              <span>Browse questions used in previous years and practice at your own pace.</span>
+            </div>
+          </div>
+          <div className="practical-exercise-list">
+            {pastQuestions.map((question) => (
+              <article className="practical-exercise-card" key={question.id}>
+                <div className="practical-exercise-icon"><History size={17} /></div>
+                <div className="practical-exercise-content">
+                  <div className="practical-exercise-meta"><span>{question.courseCode} · {question.course}</span><span>{question.year} · {question.session}</span></div>
+                  <h3>{question.title}</h3>
+                  <p>{question.description}</p>
+                  <div className="practical-exercise-details"><span>{question.topic}</span><span>{question.level}</span><span>{question.marks} marks</span></div>
+                </div>
+                <button
+                  type="button"
+                  className="practical-start-button"
+                  onClick={() => setSelectedPastQuestionId((current) => current === question.id ? null : question.id)}
+                  aria-expanded={selectedPastQuestionId === question.id}
+                >
+                  <BookOpen size={14} /> {selectedPastQuestionId === question.id ? 'Hide details' : 'View question'} <ArrowRight size={13} />
+                </button>
+                {selectedPastQuestionId === question.id && (
+                  <div className="practical-past-question-detail">
+                    <b>Sample input</b><pre>{question.exercise.sampleInput}</pre>
+                    <b>Sample output</b><pre>{question.exercise.sampleOutput}</pre>
+                    <p>This is a read-only previous-year question. Backend catalog support will enable working through and submitting it.</p>
+                  </div>
+                )}
+              </article>
+            ))}
+          </div>
+        </section>
       )}
 
       {mode !== 'builder' && activeTab === 'history' && (

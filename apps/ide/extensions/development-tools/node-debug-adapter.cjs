@@ -1,5 +1,6 @@
 const { spawn } = require("node:child_process");
 const { pathToFileURL } = require("node:url");
+const { createUntrustedChildEnvironment } = require("./child-environment.cjs");
 
 const INSPECTOR_START_TIMEOUT_MS = 10000;
 
@@ -7,7 +8,7 @@ function createNodeDebugAdapter({ sourcePath, cwd, onEvent, onExit }) {
   const child = spawn(
     process.execPath,
     ["--inspect-brk=127.0.0.1:0", sourcePath],
-    { cwd, env: process.env, windowsHide: true }
+    { cwd, env: createUntrustedChildEnvironment(), windowsHide: true }
   );
   const pending = new Map();
   const breakpointsBySource = new Map();

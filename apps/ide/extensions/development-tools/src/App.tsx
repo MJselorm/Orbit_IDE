@@ -9,6 +9,7 @@ import { StatusBar } from './components/StatusBar';
 import { TitleBar } from './components/TitleBar';
 import { PracticalDashboard, type DashboardTab, type PracticalExercise, type PracticalMode } from './components/PracticalDashboard';
 import { WelcomeView } from './components/WelcomeView';
+import { NeonAuthPanel } from './components/NeonAuthPanel';
 import { PracticalQuestionPanel } from './components/PracticalQuestionPanel';
 import { PracticalConfirmSubmitModal, PracticalSubmissionResultModal } from './components/PracticalSubmitModal';
 import {
@@ -139,6 +140,7 @@ export const App: React.FC = () => {
   const [practicalReport, setPracticalReport] = useState<OrbitPracticalReport>();
   const [dashboardTab, setDashboardTab] = useState<DashboardTab>('courses');
   const [homeView, setHomeView] = useState<'welcome' | PracticalMode>('welcome');
+  const [authPageOpen, setAuthPageOpen] = useState(false);
   const [returnMode, setReturnMode] = useState<PracticalMode>('practice');
   const [files, setFiles] = useState<Record<string, WorkspaceFile>>({});
   const [editorSelection, setEditorSelection] = useState<EditorSelectionContext | null>(null);
@@ -1828,6 +1830,7 @@ export const App: React.FC = () => {
             setPaletteQuery('');
             setPaletteOpen(true);
           }}
+          onOpenAuth={() => setAuthPageOpen(true)}
           onOpenPracticalExams={() => {
             setReturnMode('exams');
             setDashboardTab('courses');
@@ -2237,6 +2240,11 @@ export const App: React.FC = () => {
             </React.Suspense>
           )}
         </div>
+        {authPageOpen && (
+          <section className="auth-page" aria-labelledby="welcome-auth-title">
+            <NeonAuthPanel onBackHome={() => setAuthPageOpen(false)} />
+          </section>
+        )}
         <StatusBar
           workspaceName={workspace?.name ?? ''}
         hasActiveFile={Boolean(activeFile)}

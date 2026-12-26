@@ -5,6 +5,7 @@ const os = require("node:os");
 const { execFile, spawn } = require("node:child_process");
 const { randomUUID } = require("node:crypto");
 const { fileURLToPath, pathToFileURL } = require("node:url");
+const { createUntrustedChildEnvironment } = require("./child-environment.cjs");
 const { createWorkspaceFiles } = require("./workspace-files.cjs");
 const { disposeTerminalSession } = require("./terminal-lifecycle.cjs");
 const { createGitIntegration } = require("./git-integration.cjs");
@@ -48,6 +49,29 @@ delete process.env.OPENROUTER_API_KEY;
 const aiEnvironment = openRouterApiKey ? { OPENROUTER_API_KEY: openRouterApiKey } : {};
 const diagnosticDirectory = path.join(app.getPath("userData"), "diagnostics");
 const projectMemoryDirectory = path.join(app.getPath("userData"), "project-memory");
+const authSessionPath = path.join(app.getPath("userData"), "supabase-session.bin");
+
+async function saveAuthSession(session) {
+  if (!safeStorage.isEncryptionAvailable()) throw new Error("Secure credential storage is unavailable on this device.");
+  if (!session || typeof session !== "object" || typeof session.access_token !== "string" || typeof session.refresh_token !== "string") {
+    throw new Error("A valid authentication session is required.");
+  }
+  await fs.writeFile(authSessionPath, safeStorage.encryptString(JSON.stringify(session)), { mode: 0o600 });
+}
+
+async function getAuthSession() {
+  try {
+    if (!safeStorage.isEncryptionAvailable()) return null;
+    return JSON.parse(safeStorage.decryptString(await fs.readFile(authSessionPath)));
+  } catch (error) {
+    if (error.code === "ENOENT" || error instanceof SyntaxError) return null;
+    throw error;
+  }
+}
+
+async function clearAuthSession() {
+  try { await fs.unlink(authSessionPath); } catch (error) { if (error.code !== "ENOENT") throw error; }
+}
 
 function recordFatalProcessError(event, payload) {
   const terminate = () => app.exit(1);
@@ -445,7 +469,11 @@ async function startExecution(event, relativePath, externalToken) {
   const runStep = (index) => {
     if (run.stopped) return finish(null, "stopped");
     const step = steps[index];
-    const child = spawn(step.command, step.args, { cwd, env: process.env, windowsHide: true });
+    const child = spawn(step.command, step.args, {
+      cwd,
+      env: createUntrustedChildEnvironment(),
+      windowsHide: true
+    });
     run.child = child;
     child.stdout.on("data", (data) => emitExecution(event.sender, "orbit:execution-data", { id, stream: "stdout", data: data.toString() }));
     child.stderr.on("data", (data) => emitExecution(event.sender, "orbit:execution-data", { id, stream: "stderr", data: data.toString() }));
@@ -662,6 +690,9 @@ ipcMain.handle("orbit:app-info", () => ({
   version: app.getVersion(),
   platform: process.platform
 }));
+ipcMain.handle("orbit:auth-session-get", () => getAuthSession());
+ipcMain.handle("orbit:auth-session-save", (_event, session) => saveAuthSession(session));
+ipcMain.handle("orbit:auth-session-clear", () => clearAuthSession());
 ipcMain.handle("orbit:diagnostics-read", (_event, limit) =>
   readDiagnostics(diagnosticDirectory, typeof limit === "number" ? limit : 100)
 );
@@ -1302,9 +1333,7 @@ ipcMain.handle("orbit:agent-command-run", async (event, taskId, actionId) => {
   const executionId = randomUUID();
   const child = spawn(review.command, {
     cwd,
-    env: Object.fromEntries(
-      Object.entries(process.env).filter(([name]) => !/(?:KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL)/i.test(name))
-    ),
+    env: createUntrustedChildEnvironment(),
     shell: true,
     windowsHide: true
   });
@@ -1377,7 +1406,7 @@ ipcMain.handle("orbit:terminal-create", async (event, relativeCwd = "") => {
     cols: 80,
     rows: 24,
     cwd,
-    env: { ...process.env, TERM: "xterm-256color" }
+    env: { ...createUntrustedChildEnvironment(), TERM: "xterm-256color" }
   });
   const id = `terminal-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const session = { process: processHandle, ownerId: event.sender.id, subscriptions: [], attached: false, outputBuffer: "" };

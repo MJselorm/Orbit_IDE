@@ -58,6 +58,7 @@ const seedCatalog = {
       durationMinutes: 30,
       totalMarks: 20,
       passPercentage: 60,
+      requiresPassword: true,
       instructions: "Handle edge cases including negative values and single-element inputs."
     }
   ],
@@ -248,6 +249,7 @@ function normalizeExamination(item, courseIds) {
   if (typeof item.code === "string" && item.code.trim()) normalized.code = item.code.trim();
   if (typeof item.term === "string" && item.term.trim()) normalized.term = item.term.trim();
   if (typeof item.instructions === "string" && item.instructions.trim()) normalized.instructions = item.instructions.trim();
+  if (typeof item.requiresPassword === "boolean") normalized.requiresPassword = item.requiresPassword;
   if (Number.isFinite(Number(item.durationMinutes)) && Number(item.durationMinutes) > 0) {
     normalized.durationMinutes = Number(item.durationMinutes);
   }

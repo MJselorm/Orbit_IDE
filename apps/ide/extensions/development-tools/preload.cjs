@@ -20,6 +20,9 @@ contextBridge.exposeInMainWorld('orbitBridge', {
     };
   },
   getAppInfo: () => ipcRenderer.invoke('orbit:app-info'),
+  getAuthSession: () => ipcRenderer.invoke('orbit:auth-session-get'),
+  saveAuthSession: (session) => ipcRenderer.invoke('orbit:auth-session-save', session),
+  clearAuthSession: () => ipcRenderer.invoke('orbit:auth-session-clear'),
   readDiagnostics: (limit) => ipcRenderer.invoke('orbit:diagnostics-read', limit),
   readProjectMemory: () => ipcRenderer.invoke('orbit:project-memory-read'),
   addProjectMemory: (entry) => ipcRenderer.invoke('orbit:project-memory-add', entry),

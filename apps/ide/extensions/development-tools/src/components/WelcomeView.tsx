@@ -10,6 +10,7 @@ import {
   FolderOpen,
   FolderPlus,
   Hammer,
+  LogIn,
   Terminal,
   X
 } from 'lucide-react';
@@ -30,6 +31,7 @@ interface WelcomeViewProps {
   onOpenSample: () => void;
   onOpenTerminal: () => void;
   onOpenPalette: () => void;
+  onOpenAuth: () => void;
   onOpenPracticalExams: () => void;
   onOpenPracticeMode: () => void;
   onOpenExamBuilder: () => void;
@@ -50,6 +52,7 @@ export const WelcomeView: React.FC<WelcomeViewProps> = ({
   onOpenSample,
   onOpenTerminal,
   onOpenPalette,
+  onOpenAuth,
   onOpenPracticalExams,
   onOpenPracticeMode,
   onOpenExamBuilder
@@ -68,6 +71,10 @@ export const WelcomeView: React.FC<WelcomeViewProps> = ({
             <h1>{workspaceName ?? 'Welcome to Orbit'}</h1>
             <p>{workspacePath ?? 'Open a folder, edit code, or launch a practical session.'}</p>
           </div>
+          <button type="button" className="welcome-auth-link" onClick={onOpenAuth}>
+            <LogIn size={15} aria-hidden="true" />
+            <span>Sign in / Create account</span>
+          </button>
         </div>
 
         <div className="welcome-grid">

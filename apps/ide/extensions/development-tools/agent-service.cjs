@@ -3,6 +3,7 @@ const { spawn } = require("node:child_process");
 const { createServer } = require("node:net");
 const fs = require("node:fs/promises");
 const path = require("node:path");
+const { createUntrustedChildEnvironment } = require("./child-environment.cjs");
 
 class AgentServiceClientError extends Error {
   constructor(message, code = "AGENT_SERVICE_ERROR", statusCode = null) {
@@ -71,10 +72,6 @@ class AgentServiceClient {
     const databaseDirectory = path.dirname(this.databasePath);
     await fs.mkdir(databaseDirectory, { recursive: true });
     const databaseUrl = `sqlite:///${this.databasePath.replaceAll("\\", "/")}`;
-    const serviceEnvironment = { ...process.env };
-    for (const name of Object.keys(serviceEnvironment)) {
-      if (/(?:API_KEY|_TOKEN|_SECRET|_PASSWORD)$/i.test(name)) delete serviceEnvironment[name];
-    }
     const args = [
       ...python.prefixArgs,
       "-m",
@@ -92,7 +89,7 @@ class AgentServiceClient {
       child = this.spawnImpl(python.command, args, {
         cwd: this.serviceDirectory,
         env: {
-          ...serviceEnvironment,
+          ...createUntrustedChildEnvironment(),
           ORBIT_AGENT_API_TOKEN: this.apiToken,
           ORBIT_AGENT_DATABASE_URL: databaseUrl,
           ORBIT_AGENT_PRINCIPAL_ID: "local-desktop"
