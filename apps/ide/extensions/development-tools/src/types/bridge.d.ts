@@ -401,6 +401,7 @@ export interface OrbitBridge {
   onTerminalExit: (callback: (payload: { id: string; exitCode: number; signal?: number }) => void) => () => void;
   detectRuntimes: () => Promise<Record<string, string | null>>;
   runProgram: (relativePath: string, externalToken?: string) => Promise<OrbitExecution>;
+  runNotebookCell: (relativePath: string, kernelId: string, code: string) => Promise<{ executionCount: number; outputs: unknown[] }>;
   stopProgram: (id: string) => Promise<void>;
   writeProgramInput: (id: string, data: string) => void;
   onExecutionData: (callback: (payload: { id: string; stream: 'stdout' | 'stderr' | 'system'; data: string }) => void) => () => void;

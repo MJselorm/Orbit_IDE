@@ -162,6 +162,7 @@ contextBridge.exposeInMainWorld('orbitBridge', {
   },
   detectRuntimes: () => ipcRenderer.invoke('orbit:runtimes-detect'),
   runProgram: (relativePath, externalToken) => ipcRenderer.invoke('orbit:execution-run', relativePath, externalToken),
+  runNotebookCell: (relativePath, kernelId, code) => ipcRenderer.invoke('orbit:notebook-cell-run', relativePath, kernelId, code),
   stopProgram: (id) => ipcRenderer.invoke('orbit:execution-stop', id),
   writeProgramInput: (id, data) => ipcRenderer.send('orbit:execution-input', id, data),
   onExecutionData: (callback) => {
