@@ -36,6 +36,7 @@ const {
 const { isAppRendererUrl, isSafeExternalUrl } = require("./renderer-navigation.cjs");
 const { createLspManager } = require("./lsp-manager.cjs");
 const { resolveLanguageServer } = require("./lsp-config.cjs");
+const { createNotebookKernelManager } = require("./notebook-kernel.cjs");
 const pty = require("node-pty");
 
 try {
@@ -147,6 +148,7 @@ const MAX_RECENT_WORKSPACES = 12;
 const terminalSessions = new Map();
 const standaloneFiles = new Map();
 const executionProcesses = new Map();
+const notebookKernels = createNotebookKernelManager();
 const agentCommandProcesses = new Map();
 const debugSessions = new Map();
 const agentEventStreams = new Map();
@@ -786,6 +788,7 @@ ipcMain.handle("orbit:workspace-close", async () => {
   await lspManager.stopAll({ clearWorkspace: true });
   for (const id of terminalSessions.keys()) closeTerminal(id);
   stopAllExecutions();
+  notebookKernels.closeAll();
   closeAllDebugSessions();
   workspaceFiles.clearRoot();
   await updateWorkspaceState(workspaceStatePath(), (state) => ({ ...state, session: null }));
@@ -1479,6 +1482,25 @@ ipcMain.handle("orbit:runtimes-detect", () => installedRuntimes());
 ipcMain.handle("orbit:execution-run", (event, relativePath, externalToken) =>
   startExecution(event, relativePath, externalToken)
 );
+ipcMain.handle("orbit:notebook-cell-run", async (event, relativePath, kernelId, code) => {
+  if (typeof code !== "string" || code.length > 1024 * 1024) {
+    throw new Error("Notebook cells must contain less than 1 MB of source code.");
+  }
+  const sourcePath = await workspaceFiles.resolveFile(relativePath);
+  if (path.extname(sourcePath).toLowerCase() !== ".ipynb") {
+    throw new Error("Notebook cells can only run from an .ipynb file.");
+  }
+  const python = (await installedRuntimes()).python;
+  if (!python) throw new Error("Python was not found on PATH.");
+  return notebookKernels.execute({
+    kernelId,
+    ownerId: event.sender.id,
+    cwd: workspaceFiles.getRoot(),
+    command: python,
+    env: createUntrustedChildEnvironment(),
+    code
+  });
+});
 ipcMain.handle("orbit:execution-stop", (event, id) => {
   const run = executionProcesses.get(id);
   if (run?.ownerId === event.sender.id) stopExecution(id);
@@ -1712,6 +1734,7 @@ app.on("window-all-closed", () => {
   }
   for (const id of [...terminalSessions.keys()]) closeTerminal(id);
   stopAllExecutions();
+  notebookKernels.closeAll();
   closeAllDebugSessions();
   agentServiceClient?.stop();
   if (process.platform !== "darwin") {
