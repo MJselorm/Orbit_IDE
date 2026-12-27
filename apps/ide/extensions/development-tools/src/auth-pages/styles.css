@@ -1,0 +1,189 @@
+:root {
+  color-scheme: dark;
+  font-family: Inter, Segoe UI, sans-serif;
+  background: #101115;
+  color: #f2f3f5;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  min-width: 320px;
+  min-height: 100vh;
+  margin: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background:
+    radial-gradient(circle at 50% 0, rgba(115, 88, 255, 0.15), transparent 36rem),
+    #101115;
+}
+
+button,
+input {
+  font: inherit;
+}
+
+.auth-card {
+  width: min(100%, 440px);
+  padding: 32px;
+  border: 1px solid #30313a;
+  border-radius: 18px;
+  background: rgba(25, 26, 32, 0.96);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.35);
+}
+
+.auth-eyebrow {
+  color: #a99cff;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+}
+
+h1 {
+  margin: 12px 0;
+  font-size: 1.8rem;
+}
+
+.auth-copy,
+.auth-footnote {
+  color: #b1b2bc;
+  line-height: 1.55;
+}
+
+.auth-tabs,
+.auth-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.auth-tabs {
+  margin: 22px 0 16px;
+  padding: 4px;
+  border-radius: 10px;
+  background: #121318;
+}
+
+.auth-tabs button {
+  flex: 1;
+  border: 0;
+  border-radius: 7px;
+  padding: 10px;
+  color: #b1b2bc;
+  background: transparent;
+  cursor: pointer;
+}
+
+.auth-tabs button[aria-selected="true"] {
+  color: #fff;
+  background: #30313a;
+}
+
+form,
+.auth-card > .secondary {
+  display: grid;
+  gap: 14px;
+}
+
+label {
+  display: grid;
+  gap: 7px;
+  color: #d8d9df;
+  font-size: 0.9rem;
+}
+
+input {
+  width: 100%;
+  border: 1px solid #41424c;
+  border-radius: 8px;
+  padding: 11px 12px;
+  color: #f2f3f5;
+  background: #121318;
+}
+
+button.primary,
+button.secondary {
+  min-height: 42px;
+  border-radius: 8px;
+  padding: 10px 14px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+button.primary {
+  border: 1px solid #8d7cff;
+  color: #fff;
+  background: #6f59ef;
+}
+
+button.secondary {
+  border: 1px solid #41424c;
+  color: #f2f3f5;
+  background: #202127;
+}
+
+button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 17px 0;
+  color: #7e808b;
+  font-size: 0.85rem;
+}
+
+.auth-divider::before,
+.auth-divider::after {
+  height: 1px;
+  flex: 1;
+  content: '';
+  background: #353640;
+}
+
+.auth-message,
+.auth-warning {
+  color: #d4caff;
+  line-height: 1.5;
+}
+
+.auth-error {
+  color: #ff9e9e;
+  line-height: 1.5;
+}
+
+.auth-details {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 6px;
+  margin: 24px 0;
+  overflow-wrap: anywhere;
+}
+
+.auth-details dt {
+  margin-top: 8px;
+  color: #9d9eaa;
+  font-size: 0.8rem;
+  font-weight: 650;
+}
+
+.auth-details dd {
+  margin: 0;
+  color: #f2f3f5;
+}
+
+.auth-actions > button {
+  flex: 1;
+}
+
+.auth-footnote {
+  margin: 22px 0 0;
+  font-size: 0.78rem;
+}

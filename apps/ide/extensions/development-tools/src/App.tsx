@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Columns2, Home, MoreHorizontal, PanelBottom, PanelLeftOpen, Save, SaveAll, X } from 'lucide-react';
+import { Columns2, Home, MoreHorizontal, PanelBottom, PanelLeftOpen, Save, SaveAll, ShieldCheck, X } from 'lucide-react';
 import { DeveloperPanel, type DeveloperPanelView } from './components/DeveloperPanel';
 import { CommandPalette } from './components/CommandPalette';
 import { FileIcon } from './components/FileIcon';
@@ -10,6 +10,7 @@ import { TitleBar } from './components/TitleBar';
 import { PracticalDashboard, type DashboardTab, type PracticalExercise, type PracticalMode } from './components/PracticalDashboard';
 import { WelcomeView } from './components/WelcomeView';
 import { NeonAuthPanel } from './components/NeonAuthPanel';
+import { getAuthErrorMessage } from './services/auth-workflows.cjs';
 import { PracticalQuestionPanel } from './components/PracticalQuestionPanel';
 import { PracticalConfirmSubmitModal, PracticalSubmissionResultModal } from './components/PracticalSubmitModal';
 import {
@@ -27,6 +28,7 @@ import type {
   OrbitDapResponse,
   OrbitDebugSession,
   OrbitExecution,
+  OrbitAuthUser,
   OrbitLspLanguage,
   OrbitLspStatus,
   OrbitPracticalAttempt,
@@ -135,7 +137,175 @@ function filesFromTree(
 
 type ActiveWorkspace = OrbitWorkspace & { id: string };
 
-export const App: React.FC = () => {
+type AuthenticatedUserProfile = Pick<OrbitAuthUser, 'name' | 'email'>;
+type AuthGateState = 'loading' | 'unconfigured' | 'error' | 'login' | 'authenticated';
+
+const AuthGate: React.FC = () => {
+  const [gateState, setGateState] = useState<AuthGateState>('loading');
+  const [authUser, setAuthUser] = useState<OrbitAuthUser | null>(null);
+  const [sessionExpiresAt, setSessionExpiresAt] = useState<string | null>(null);
+  const [sessionError, setSessionError] = useState<string | null>(null);
+  const [logoutError, setLogoutError] = useState<string | null>(null);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [authPromptOpen, setAuthPromptOpen] = useState(false);
+
+  const refreshSession = useCallback(async () => {
+    setSessionError(null);
+    const bridge = window.orbitBridge;
+    if (!bridge) {
+      setAuthUser(null);
+      setSessionExpiresAt(null);
+      setGateState('unconfigured');
+      return;
+    }
+    try {
+      if (!(await bridge.isAuthConfigured())) {
+        setAuthUser(null);
+        setSessionExpiresAt(null);
+        setGateState('unconfigured');
+        return;
+      }
+      const session = await bridge.getAuthSession();
+      setAuthUser(session.user);
+      setSessionExpiresAt(session.expiresAt);
+      setGateState(session.user ? 'authenticated' : 'login');
+    } catch (error) {
+      setAuthUser(null);
+      setSessionExpiresAt(null);
+      setSessionError(getAuthErrorMessage(error, 'Unable to validate your Orbit session.'));
+      setGateState('error');
+    }
+  }, []);
+
+  const openAuthPrompt = useCallback(() => {
+    setAuthPromptOpen(true);
+    void refreshSession();
+  }, [refreshSession]);
+
+  useEffect(() => {
+    if (!window.orbitBridge) {
+      setGateState('unconfigured');
+      return;
+    }
+    const stopAuthenticated = window.onAuthenticated((user) => {
+      setAuthUser(user);
+      setSessionError(null);
+      setGateState('authenticated');
+      void refreshSession();
+    });
+    const stopUserUpdated = window.onUserUpdated((user) => {
+      setAuthUser(user);
+      setSessionError(null);
+      if (!user) setSessionExpiresAt(null);
+      setGateState(user ? 'authenticated' : 'login');
+    });
+    const stopAuthError = window.onAuthError((error) => {
+      setSessionError(getAuthErrorMessage(error, 'Orbit authentication failed.'));
+    });
+    const revalidate = () => {
+      if (document.visibilityState !== 'visible') return;
+      void refreshSession();
+    };
+    void refreshSession();
+    window.addEventListener('focus', revalidate);
+    document.addEventListener('visibilitychange', revalidate);
+    return () => {
+      stopAuthenticated();
+      stopUserUpdated();
+      stopAuthError();
+      window.removeEventListener('focus', revalidate);
+      document.removeEventListener('visibilitychange', revalidate);
+    };
+  }, [refreshSession]);
+
+  useEffect(() => {
+    if (gateState === 'authenticated') setAuthPromptOpen(false);
+  }, [gateState]);
+
+  useEffect(() => {
+    if (!sessionExpiresAt) return;
+    const expiresAt = Date.parse(sessionExpiresAt);
+    if (!Number.isFinite(expiresAt)) return;
+    const delay = Math.max(0, expiresAt - Date.now() + 1000);
+    const timer = window.setTimeout(() => void refreshSession(), Math.min(delay, 2_147_000_000));
+    return () => window.clearTimeout(timer);
+  }, [refreshSession, sessionExpiresAt]);
+
+  const handleLogout = async () => {
+    setLoggingOut(true);
+    setLogoutError(null);
+    try {
+      await window.signOut();
+      await refreshSession();
+    } catch (error) {
+      setLogoutError(getAuthErrorMessage(error, 'Unable to sign out. Please try again.'));
+    } finally {
+      setLoggingOut(false);
+    }
+  };
+
+  return (
+    <>
+      <AuthenticatedIDE
+        authUser={authUser}
+        onRequireAuth={openAuthPrompt}
+        onLogout={() => void handleLogout()}
+        logoutError={logoutError}
+        loggingOut={loggingOut}
+      />
+      {authPromptOpen && (
+        <main className="auth-gate" role="dialog" aria-modal="true" aria-label="Sign in required">
+          <button
+            type="button"
+            className="auth-gate-close"
+            aria-label="Close sign-in dialog"
+            onClick={() => setAuthPromptOpen(false)}
+          >
+            <X size={18} aria-hidden="true" />
+          </button>
+          <p className="auth-gate-reason">Sign in to run code, use the terminal, or take practical tests. Editing stays available.</p>
+          {gateState === 'unconfigured' ? (
+            <AuthConfigurationError />
+          ) : gateState === 'error' ? (
+            <section className="auth-gate-status" role="alert">
+              <ShieldCheck size={22} aria-hidden="true" />
+              <h1>Unable to verify your session</h1>
+              <p>{sessionError ?? 'Orbit authentication could not be reached.'}</p>
+              <button type="button" className="welcome-auth-submit" onClick={() => void refreshSession()}>
+                Retry session check
+              </button>
+            </section>
+          ) : gateState === 'loading' ? (
+            <div className="auth-gate-status" role="status" aria-live="polite">
+              <span className="auth-gate-spinner" aria-hidden="true" />
+              <p>Checking your Orbit session…</p>
+            </div>
+          ) : (
+            <NeonAuthPanel onAuthenticated={refreshSession} authError={sessionError} />
+          )}
+        </main>
+      )}
+    </>
+  );
+};
+
+function AuthConfigurationError() {
+  return (
+    <section className="auth-gate-status" role="alert">
+      <ShieldCheck size={22} aria-hidden="true" />
+      <h1>Orbit authentication is not configured</h1>
+      <p>Set BETTER_AUTH_URL to the deployed Orbit auth function in the repository-root .env file, then restart Orbit.</p>
+    </section>
+  );
+}
+
+const AuthenticatedIDE: React.FC<{
+  authUser: AuthenticatedUserProfile | null;
+  onRequireAuth: () => void;
+  onLogout: () => void;
+  logoutError: string | null;
+  loggingOut: boolean;
+}> = ({ authUser, onRequireAuth, onLogout, logoutError, loggingOut }) => {
   const [workspace, setWorkspace] = useState<ActiveWorkspace | null>(null);
   const [recentWorkspaces, setRecentWorkspaces] = useState<OrbitRecentWorkspace[]>([]);
   const [practicalCatalog, setPracticalCatalog] = useState<OrbitPracticalCatalog>({ courses: [], examinations: [], questions: [] });
@@ -143,7 +313,6 @@ export const App: React.FC = () => {
   const [practicalReport, setPracticalReport] = useState<OrbitPracticalReport>();
   const [dashboardTab, setDashboardTab] = useState<DashboardTab>('courses');
   const [homeView, setHomeView] = useState<'welcome' | PracticalMode>('welcome');
-  const [authPageOpen, setAuthPageOpen] = useState(false);
   const [returnMode, setReturnMode] = useState<PracticalMode>('practice');
   const [files, setFiles] = useState<Record<string, WorkspaceFile>>({});
   const [editorSelection, setEditorSelection] = useState<EditorSelectionContext | null>(null);
@@ -222,6 +391,12 @@ export const App: React.FC = () => {
     }
     toastTimerRef.current = window.setTimeout(() => setToast(''), 2200);
   }, []);
+
+  const requireAuth = useCallback(() => {
+    if (authUser) return true;
+    onRequireAuth();
+    return false;
+  }, [authUser, onRequireAuth]);
 
   const visibleTab = activeGroup === 'primary' ? activeTab : secondaryTab;
   const activeFile = visibleTab === WELCOME_TAB_ID ? undefined : files[visibleTab];
@@ -1247,6 +1422,7 @@ export const App: React.FC = () => {
   }, [openFile]);
 
   const createTerminal = useCallback(async () => {
+    if (!requireAuth()) return;
     const bridge = window.orbitBridge;
     if (!bridge) { showToast('The terminal is unavailable outside the Orbit desktop app.'); return; }
     try {
@@ -1259,7 +1435,7 @@ export const App: React.FC = () => {
       setDeveloperPanelView('terminal');
       setDeveloperPanelOpen(true);
     } catch (error) { showToast(error instanceof Error ? error.message : 'Unable to start terminal.'); }
-  }, [activeFile?.externalPath, showToast, terminalWorkingDirectory, workspace]);
+  }, [activeFile?.externalPath, requireAuth, showToast, terminalWorkingDirectory, workspace]);
 
   const selectTerminalWorkingDirectory = useCallback(async () => {
     const bridge = window.orbitBridge;
@@ -1290,6 +1466,7 @@ export const App: React.FC = () => {
       return;
     }
     if (runningExecution) return;
+    if (!requireAuth()) return;
     try {
       if (activeFile.isDirty) {
         if (activeFile.externalToken) await bridge.saveStandaloneFile(activeFile.externalToken, activeFile.content);
@@ -1307,7 +1484,7 @@ export const App: React.FC = () => {
       setDeveloperPanelView('output');
       setDeveloperPanelOpen(true);
     }
-  }, [activeFile, runningExecution, showToast, workspace]);
+  }, [activeFile, requireAuth, runningExecution, showToast, workspace]);
 
   const applyExamLayoutPreset = useCallback((preset: ExamLayoutPreset) => {
     const target = EXAM_LAYOUT_PRESETS[preset];
@@ -1340,6 +1517,7 @@ export const App: React.FC = () => {
       showToast('Open a coding workspace before starting this exercise.');
       return;
     }
+    if (!requireAuth()) return;
     const bridge = window.orbitBridge;
     if (!bridge) {
       showToast('Practical workspaces are available in the Orbit desktop app.');
@@ -1436,10 +1614,11 @@ export const App: React.FC = () => {
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Unable to prepare the practical workspace.');
     }
-  }, [examLayout.developerPanelHeight, examLayout.developerPanelOpen, files, openFile, showToast, workspace]);
+  }, [examLayout.developerPanelHeight, examLayout.developerPanelOpen, files, openFile, requireAuth, showToast, workspace]);
 
   const evaluatePractical = useCallback(async () => {
     if (!activePractical || !activeFile || !window.orbitBridge) return;
+    if (!requireAuth()) return;
     try {
       if (activeFile.isDirty) await saveFile(false);
       setEvaluatingPractical(true);
@@ -1466,10 +1645,11 @@ export const App: React.FC = () => {
     } finally {
       setEvaluatingPractical(false);
     }
-  }, [activeFile, activePractical, saveFile, showToast]);
+  }, [activeFile, activePractical, requireAuth, saveFile, showToast]);
 
   const submitPractical = useCallback(async (reason: 'confirmed' | 'time-expired' = 'confirmed') => {
     if (!activePractical || !window.orbitBridge || submittingPractical) return;
+    if (!requireAuth()) return;
     const starterPath = `practice-${activePractical.id}/${activePractical.starterFiles[0]?.path ?? 'main.py'}`;
     const targetPath = activeFile?.diskBacked ? activeFile.path : starterPath;
     try {
@@ -1508,7 +1688,7 @@ export const App: React.FC = () => {
     } finally {
       setSubmittingPractical(false);
     }
-  }, [activeFile, activePractical, examInitialDuration, examStartedAt, examTimeRemaining, saveFile, showToast, submittingPractical]);
+  }, [activeFile, activePractical, examInitialDuration, examStartedAt, examTimeRemaining, requireAuth, saveFile, showToast, submittingPractical]);
 
   useEffect(() => {
     if (!activePractical || examTimeRemaining === null || examTimeRemaining === 0) return;
@@ -1591,8 +1771,9 @@ export const App: React.FC = () => {
   const startDebugging = useCallback(async () => {
     const bridge = window.orbitBridge;
     if (!bridge || !workspace || !activeFile?.diskBacked) { showToast('Open a JavaScript file in a workspace to debug it.'); return; }
-    if (debugSession) { showToast('Stop the current debug session before starting another.'); return; }
     if (!['javascript', 'javascriptreact'].includes(activeFile.lang)) { showToast('The built-in debugger currently supports JavaScript files.'); return; }
+    if (debugSession) { showToast('Stop the current debug session before starting another.'); return; }
+    if (!requireAuth()) return;
     let session: OrbitDebugSession | undefined;
     try {
       if (activeFile.isDirty) await bridge.writeWorkspaceFile(activeFile.path, activeFile.content);
@@ -1631,7 +1812,7 @@ export const App: React.FC = () => {
       }
       setDebugOutput((previous) => `${previous}${error instanceof Error ? `${error.message}\r\n` : 'Unable to start debugger.\r\n'}`);
     }
-  }, [activeFile, breakpointsByPath, debugSession, showToast, workspace]);
+  }, [activeFile, breakpointsByPath, debugSession, requireAuth, showToast, workspace]);
 
   const stopDebugging = useCallback(() => {
     if (!debugSession) return;
@@ -1842,7 +2023,6 @@ export const App: React.FC = () => {
             setPaletteQuery('');
             setPaletteOpen(true);
           }}
-          onOpenAuth={() => setAuthPageOpen(true)}
           onOpenPracticalExams={() => {
             setReturnMode('exams');
             setDashboardTab('courses');
@@ -1940,6 +2120,11 @@ export const App: React.FC = () => {
               setPaletteQuery('');
               setPaletteOpen(true);
             }}
+            authUser={authUser}
+            onSignIn={onRequireAuth}
+            onLogout={onLogout}
+            logoutError={logoutError}
+            loggingOut={loggingOut}
           />
           <Sidebar
             open={sidebarOpen}
@@ -2252,11 +2437,6 @@ export const App: React.FC = () => {
             </React.Suspense>
           )}
         </div>
-        {authPageOpen && (
-          <section className="auth-page" aria-labelledby="welcome-auth-title">
-            <NeonAuthPanel onBackHome={() => setAuthPageOpen(false)} />
-          </section>
-        )}
         <StatusBar
           workspaceName={workspace?.name ?? ''}
         hasActiveFile={Boolean(activeFile)}
@@ -2316,3 +2496,7 @@ export const App: React.FC = () => {
     </>
   );
 };
+
+export const App: React.FC = () => (
+  <AuthGate />
+);

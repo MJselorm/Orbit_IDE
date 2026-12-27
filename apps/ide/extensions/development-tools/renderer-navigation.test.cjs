@@ -16,6 +16,15 @@ test("allows only the configured local renderer origin or production entry file"
   }), false);
   assert.equal(isAppRendererUrl(pathToFileURL(productionFile).href, { productionFile }), true);
   assert.equal(isAppRendererUrl("https://example.com/", { productionFile }), false);
+  assert.equal(isAppRendererUrl("http://127.0.0.1:49123/", {
+    productionUrl: "http://127.0.0.1:49123/"
+  }), true);
+  assert.equal(isAppRendererUrl("http://127.0.0.1:49124/", {
+    productionUrl: "http://127.0.0.1:49123/"
+  }), false);
+  assert.equal(isAppRendererUrl("http://127.0.0.1:49123/assets/main.js", {
+    productionUrl: "http://127.0.0.1:49123/"
+  }), false);
 });
 
 test("allows only HTTP(S) protocols for external navigation", () => {

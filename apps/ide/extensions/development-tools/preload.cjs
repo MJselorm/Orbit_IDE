@@ -9,6 +9,11 @@ contextBridge.exposeInMainWorld('orbitBridge', {
     chrome: process.versions.chrome,
     node: process.versions.node
   },
+  isAuthConfigured: () => ipcRenderer.invoke('orbit:auth-configured'),
+  getAuthSession: () => ipcRenderer.invoke('orbit:auth-session'),
+  authenticateEmail: (mode, credentials) => ipcRenderer.invoke('orbit:auth-email', mode, credentials),
+  resendEmailVerificationCode: (email) => ipcRenderer.invoke('orbit:auth-email-code-resend', email),
+  verifyEmailCode: (email, code) => ipcRenderer.invoke('orbit:auth-email-code-verify', email, code),
   onCloseRequest: (callback) => {
     if (typeof callback !== 'function') {
       return () => {};
@@ -20,9 +25,6 @@ contextBridge.exposeInMainWorld('orbitBridge', {
     };
   },
   getAppInfo: () => ipcRenderer.invoke('orbit:app-info'),
-  getAuthSession: () => ipcRenderer.invoke('orbit:auth-session-get'),
-  saveAuthSession: (session) => ipcRenderer.invoke('orbit:auth-session-save', session),
-  clearAuthSession: () => ipcRenderer.invoke('orbit:auth-session-clear'),
   readDiagnostics: (limit) => ipcRenderer.invoke('orbit:diagnostics-read', limit),
   readProjectMemory: () => ipcRenderer.invoke('orbit:project-memory-read'),
   addProjectMemory: (entry) => ipcRenderer.invoke('orbit:project-memory-add', entry),
@@ -220,3 +222,5 @@ contextBridge.exposeInMainWorld('orbitBridge', {
     };
   }
 });
+
+require('@better-auth/electron/preload').setupRenderer();

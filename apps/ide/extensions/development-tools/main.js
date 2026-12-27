@@ -21,6 +21,13 @@ const { listWorkspaceProfiles, readProjectConfig, writeProjectConfig } = require
 const { classifyCommand, validateCommandDisclosure } = require("./command-policy.cjs");
 const { readWorkspaceState, updateWorkspaceState } = require("./workspace-state.cjs");
 const {
+  authenticateWithEmail,
+  requireAuthenticatedSession: assertAuthenticatedSession,
+  resendEmailVerificationCode,
+  restoreSession,
+  verifyEmailWithCode
+} = require("./src/services/auth-workflows.cjs");
+const {
   importCatalog,
   readCatalog,
   sanitizeCatalogForRenderer,
@@ -34,6 +41,7 @@ const {
   recordAttempt
 } = require("./practical-attempts.cjs");
 const { isAppRendererUrl, isSafeExternalUrl } = require("./renderer-navigation.cjs");
+const { createRendererServer } = require("./renderer-server.cjs");
 const { createLspManager } = require("./lsp-manager.cjs");
 const { resolveLanguageServer } = require("./lsp-config.cjs");
 const pty = require("node-pty");
@@ -43,35 +51,25 @@ try {
 } catch (error) {
   if (error.code !== "ENOENT") throw error;
 }
+for (const name of [
+  "BETTER_AUTH_SECRET",
+  "GOOGLE_CLIENT_ID",
+  "GOOGLE_CLIENT_SECRET",
+  "GITHUB_CLIENT_ID",
+  "GITHUB_CLIENT_SECRET",
+  "SMTP_URL",
+  "SMTP_FROM"
+]) {
+  delete process.env[name];
+}
 const openRouterApiKey = process.env.OPENROUTER_API_KEY?.trim();
 // Keep the key out of process.env so terminals and launched programs do not inherit it.
 delete process.env.OPENROUTER_API_KEY;
 const aiEnvironment = openRouterApiKey ? { OPENROUTER_API_KEY: openRouterApiKey } : {};
 const diagnosticDirectory = path.join(app.getPath("userData"), "diagnostics");
 const projectMemoryDirectory = path.join(app.getPath("userData"), "project-memory");
-const authSessionPath = path.join(app.getPath("userData"), "supabase-session.bin");
-
-async function saveAuthSession(session) {
-  if (!safeStorage.isEncryptionAvailable()) throw new Error("Secure credential storage is unavailable on this device.");
-  if (!session || typeof session !== "object" || typeof session.access_token !== "string" || typeof session.refresh_token !== "string") {
-    throw new Error("A valid authentication session is required.");
-  }
-  await fs.writeFile(authSessionPath, safeStorage.encryptString(JSON.stringify(session)), { mode: 0o600 });
-}
-
-async function getAuthSession() {
-  try {
-    if (!safeStorage.isEncryptionAvailable()) return null;
-    return JSON.parse(safeStorage.decryptString(await fs.readFile(authSessionPath)));
-  } catch (error) {
-    if (error.code === "ENOENT" || error instanceof SyntaxError) return null;
-    throw error;
-  }
-}
-
-async function clearAuthSession() {
-  try { await fs.unlink(authSessionPath); } catch (error) { if (error.code !== "ENOENT") throw error; }
-}
+let productionRendererServer = null;
+let productionRendererUrl = null;
 
 function recordFatalProcessError(event, payload) {
   const terminate = () => app.exit(1);
@@ -88,6 +86,43 @@ process.once("uncaughtException", (error) => {
 process.once("unhandledRejection", (reason) => {
   recordFatalProcessError("main-process-unhandled-rejection", { reason });
 });
+
+function sanitizeAuthUser(user) {
+  if (!user) return null;
+  return {
+    id: user.id,
+    createdAt: user.createdAt,
+    updatedAt: user.updatedAt,
+    email: user.email,
+    emailVerified: user.emailVerified,
+    name: user.name,
+    image: user.image ?? null
+  };
+}
+
+const authBaseUrl = process.env.BETTER_AUTH_URL?.trim();
+let authClient = null;
+if (authBaseUrl) {
+  const { createAuthClient } = require("better-auth/client");
+  const { emailOTPClient } = require("better-auth/client/plugins");
+  const { electronClient } = require("@better-auth/electron/client");
+  const { storage } = require("@better-auth/electron/storage");
+  authClient = createAuthClient({
+    baseURL: authBaseUrl,
+    plugins: [
+      electronClient({
+        signInURL: new URL("/sign-in", authBaseUrl),
+        protocol: { scheme: "com.mjselorm.orbit" },
+        storage: storage(),
+        sanitizeUser: sanitizeAuthUser
+      }),
+      emailOTPClient()
+    ]
+  });
+  authClient.setupMain({
+    getWindow: () => BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? null
+  });
+}
 
 const ALLOWED_WINDOW_ACTIONS = new Set(["minimize", "toggle-maximize", "close"]);
 const workspaceFiles = createWorkspaceFiles();
@@ -550,7 +585,11 @@ function assertLspRenderer(event) {
   const frame = event.senderFrame;
   const productionFile = path.join(__dirname, "dist", "index.html");
   if (!frame || frame !== event.sender.mainFrame ||
-      !isAppRendererUrl(frame.url, { developmentUrl: process.env.VITE_DEV_SERVER_URL, productionFile })) {
+      !isAppRendererUrl(frame.url, {
+        developmentUrl: process.env.VITE_DEV_SERVER_URL,
+        productionFile,
+        productionUrl: productionRendererUrl
+      })) {
     throw new Error("Language-server requests are only available to Orbit's trusted renderer.");
   }
 }
@@ -608,7 +647,7 @@ function expectedLspDocument(relativePath) {
   return documents[extension] ?? null;
 }
 
-function createWindow() {
+function createWindow(rendererUrl) {
   const win = new BrowserWindow({
     width: 1320,
     height: 840,
@@ -624,7 +663,7 @@ function createWindow() {
       height: 34
     },
     webPreferences: {
-      preload: path.join(__dirname, "preload.cjs"),
+      preload: path.join(__dirname, "dist", "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true
@@ -646,7 +685,11 @@ function createWindow() {
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   const productionEntry = path.join(__dirname, "dist", "index.html");
   const preventUntrustedNavigation = (event, url) => {
-    if (!isAppRendererUrl(url, { developmentUrl: devUrl, productionFile: productionEntry })) {
+    if (!isAppRendererUrl(url, {
+      developmentUrl: devUrl,
+      productionFile: productionEntry,
+      productionUrl: devUrl ? undefined : rendererUrl
+    })) {
       event.preventDefault();
     }
   };
@@ -655,7 +698,7 @@ function createWindow() {
   if (devUrl) {
     win.loadURL(devUrl);
   } else {
-    win.loadFile(productionEntry);
+    win.loadURL(rendererUrl);
   }
 
   win.on("maximize", () => {
@@ -685,14 +728,67 @@ function createWindow() {
   return win;
 }
 
+ipcMain.handle("orbit:auth-configured", () => Boolean(authClient));
+ipcMain.handle("orbit:auth-session", async () => {
+  if (!authClient) throw new Error("Orbit authentication is not configured.");
+  const result = await restoreSession(authClient);
+  if (result.status !== "authenticated") return { user: null, expiresAt: null };
+  const expiresAt = result.session.expiresAt instanceof Date
+    ? result.session.expiresAt
+    : new Date(result.session.expiresAt);
+  if (!Number.isFinite(expiresAt.getTime())) {
+    throw new Error("Better Auth returned an invalid session expiration.");
+  }
+  return {
+    user: sanitizeAuthUser(result.user),
+    expiresAt: expiresAt.toISOString()
+  };
+});
+ipcMain.handle("orbit:auth-email", async (_event, mode, credentials) => {
+  if (!authClient) throw new Error("Orbit authentication is not configured.");
+  if (mode !== "sign-in" && mode !== "sign-up") {
+    throw new Error("Choose sign in or account creation.");
+  }
+  if (!credentials || typeof credentials !== "object") {
+    throw new Error("Enter your email and password.");
+  }
+  const email = typeof credentials.email === "string" ? credentials.email.trim() : "";
+  const password = typeof credentials.password === "string" ? credentials.password : "";
+  if (!email || !password) throw new Error("Enter your email and password.");
+  if (mode === "sign-up" && password.length < 8) {
+    throw new Error("Use a password with at least 8 characters.");
+  }
+  const name = typeof credentials.name === "string" && credentials.name.trim()
+    ? credentials.name.trim()
+    : email;
+  const result = await authenticateWithEmail(authClient, mode, { email, password, name });
+  return {
+    status: result.status,
+    user: sanitizeAuthUser(result.user)
+  };
+});
+ipcMain.handle("orbit:auth-email-code-resend", async (_event, email) => {
+  if (!authClient) throw new Error("Orbit authentication is not configured.");
+  if (typeof email !== "string" || !email.trim()) throw new Error("Enter your email address.");
+  await resendEmailVerificationCode(authClient, email.trim());
+});
+ipcMain.handle("orbit:auth-email-code-verify", async (_event, email, code) => {
+  if (!authClient) throw new Error("Orbit authentication is not configured.");
+  if (typeof email !== "string" || !email.trim() || typeof code !== "string" || !/^\d{6}$/.test(code.trim())) {
+    throw new Error("Enter the 6-digit verification code sent to your email.");
+  }
+  const result = await verifyEmailWithCode(authClient, email.trim(), code.trim());
+  return {
+    status: result.status,
+    user: sanitizeAuthUser(result.user)
+  };
+});
+
 ipcMain.handle("orbit:app-info", () => ({
   name: "Orbit",
   version: app.getVersion(),
   platform: process.platform
 }));
-ipcMain.handle("orbit:auth-session-get", () => getAuthSession());
-ipcMain.handle("orbit:auth-session-save", (_event, session) => saveAuthSession(session));
-ipcMain.handle("orbit:auth-session-clear", () => clearAuthSession());
 ipcMain.handle("orbit:diagnostics-read", (_event, limit) =>
   readDiagnostics(diagnosticDirectory, typeof limit === "number" ? limit : 100)
 );
@@ -854,6 +950,7 @@ ipcMain.handle("orbit:practicals-import", async (event) => {
   return sanitizeCatalogForRenderer(saved);
 });
 ipcMain.handle("orbit:practicals-evaluate", async (_event, questionId, relativePath, options) => {
+  await assertAuthenticatedSession(authClient);
   if (typeof questionId !== "string" || typeof relativePath !== "string") {
     throw new Error("Invalid practical evaluation request.");
   }
@@ -873,6 +970,7 @@ ipcMain.handle("orbit:practicals-report", async () => {
   };
 });
 ipcMain.handle("orbit:practicals-submit", async (_event, submission) => {
+  await assertAuthenticatedSession(authClient);
   if (!submission || typeof submission.questionId !== "string") {
     throw new Error("Invalid practical submission.");
   }
@@ -1315,6 +1413,7 @@ ipcMain.handle("orbit:agent-command-review", async (_event, taskId, actionId) =>
   return getAgentCommandReview(taskId, actionId);
 });
 ipcMain.handle("orbit:agent-command-run", async (event, taskId, actionId) => {
+  await assertAuthenticatedSession(authClient);
   const action = await getCurrentWorkspaceAction(taskId, actionId);
   if (action.status !== "RUNNING" || action.kind !== "command") {
     throw new Error("Only a running, approved command action can be executed.");
@@ -1385,6 +1484,7 @@ ipcMain.handle("orbit:git-push", () => gitIntegration.push());
 ipcMain.handle("orbit:git-history", () => gitIntegration.getHistory());
 
 ipcMain.handle("orbit:terminal-create", async (event, relativeCwd = "") => {
+  await assertAuthenticatedSession(authClient);
   if (typeof relativeCwd !== "string") throw new Error("The terminal working directory is invalid.");
   const root = workspaceFiles.getRootOrNull();
   let cwd;
@@ -1476,9 +1576,10 @@ ipcMain.handle("orbit:terminal-close", async (event, id) => {
 });
 
 ipcMain.handle("orbit:runtimes-detect", () => installedRuntimes());
-ipcMain.handle("orbit:execution-run", (event, relativePath, externalToken) =>
-  startExecution(event, relativePath, externalToken)
-);
+ipcMain.handle("orbit:execution-run", async (event, relativePath, externalToken) => {
+  await assertAuthenticatedSession(authClient);
+  return startExecution(event, relativePath, externalToken);
+});
 ipcMain.handle("orbit:execution-stop", (event, id) => {
   const run = executionProcesses.get(id);
   if (run?.ownerId === event.sender.id) stopExecution(id);
@@ -1491,6 +1592,7 @@ ipcMain.on("orbit:execution-input", (event, id, data) => {
 });
 
 ipcMain.handle("orbit:debug-start", async (event, relativePath) => {
+  await assertAuthenticatedSession(authClient);
   const sourcePath = await workspaceFiles.resolveFile(relativePath);
   if (![".js", ".mjs", ".cjs"].includes(path.extname(sourcePath).toLowerCase())) {
     throw new Error("The built-in debugger currently supports JavaScript files.");
@@ -1694,14 +1796,28 @@ ipcMain.on("orbit:allow-close", (event) => {
   win.close();
 });
 
-app.whenReady().then(() => {
-  createWindow();
+app.whenReady().then(async () => {
+  let rendererUrl = process.env.VITE_DEV_SERVER_URL;
+  if (!rendererUrl) {
+    productionRendererServer = createRendererServer(path.join(__dirname, "dist"));
+    rendererUrl = await productionRendererServer.listen();
+    productionRendererUrl = rendererUrl;
+  }
+  createWindow(rendererUrl);
 
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow();
+      createWindow(rendererUrl);
     }
   });
+});
+
+app.on("will-quit", () => {
+  if (productionRendererServer) {
+    void productionRendererServer.close().catch((error) => {
+      console.error("Orbit renderer server shutdown failed.", error);
+    });
+  }
 });
 
 app.on("window-all-closed", () => {
