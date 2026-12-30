@@ -5,14 +5,15 @@ import { fileURLToPath } from 'node:url';
 
 const appRoot = fileURLToPath(new URL('.', import.meta.url));
 const envRoot = path.resolve(appRoot, '../../../..');
+const authEnvRoot = path.resolve(appRoot, 'auth');
 
 export default defineConfig(({ mode }) => {
-  const env = loadEnv(mode, envRoot, 'VITE_');
-  const authBaseUrl = (env.VITE_ORBIT_AUTH_BASE_URL ?? process.env.VITE_ORBIT_AUTH_BASE_URL)?.trim();
-  const authOrigin = authBaseUrl ? new URL(authBaseUrl).origin : '';
+  const authEnv = loadEnv(mode, authEnvRoot, '');
+  const supabaseUrl = (authEnv.SUPABASE_URL ?? process.env.SUPABASE_URL)?.trim();
+  const supabaseOrigin = supabaseUrl ? new URL(supabaseUrl).origin : '';
   const contentSecurityPolicy = [
     "default-src 'self'",
-    `connect-src 'self'${authOrigin ? ` ${authOrigin}` : ''}`,
+    `connect-src 'self'${supabaseOrigin ? ` ${supabaseOrigin}` : ''}`,
     "img-src 'self' data: user-image:",
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "font-src 'self' data: https://fonts.gstatic.com",
@@ -21,9 +22,6 @@ export default defineConfig(({ mode }) => {
     "object-src 'none'",
     "base-uri 'self'"
   ].join('; ');
-  const authPagesContentSecurityPolicy = `${contentSecurityPolicy}; frame-ancestors 'none'`;
-  const authPagePaths = new Set(['/auth/login.html', '/auth/consent.html']);
-
   return {
     root: appRoot,
     envDir: envRoot,
@@ -36,24 +34,6 @@ export default defineConfig(({ mode }) => {
             /<meta\b(?=[^>]*http-equiv=["']Content-Security-Policy["'])[^>]*>/i,
             `<meta http-equiv="Content-Security-Policy" content="${contentSecurityPolicy}" />`
           );
-        },
-        configureServer(server) {
-          server.middlewares.use((request, response, next) => {
-            const pathname = request.url?.split('?', 1)[0] ?? '';
-            if (authPagePaths.has(pathname)) {
-              response.setHeader('Content-Security-Policy', authPagesContentSecurityPolicy);
-            }
-            next();
-          });
-        },
-        configurePreviewServer(server) {
-          server.middlewares.use((request, response, next) => {
-            const pathname = request.url?.split('?', 1)[0] ?? '';
-            if (authPagePaths.has(pathname)) {
-              response.setHeader('Content-Security-Policy', authPagesContentSecurityPolicy);
-            }
-            next();
-          });
         }
       }
     ],
@@ -64,16 +44,6 @@ export default defineConfig(({ mode }) => {
       strictPort: true,
       allowedHosts: ['worry-bonsai-turbojet.ngrok-free.dev']
     },
-    build: {
-      outDir: 'dist',
-      emptyOutDir: true,
-      rollupOptions: {
-        input: {
-          main: path.resolve(appRoot, 'index.html'),
-          authLogin: path.resolve(appRoot, 'auth/login.html'),
-          authConsent: path.resolve(appRoot, 'auth/consent.html')
-        }
-      }
-    }
+    build: { outDir: 'dist', emptyOutDir: true }
   };
 });

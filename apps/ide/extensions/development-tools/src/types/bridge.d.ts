@@ -241,13 +241,14 @@ export interface OrbitBridge {
     node: string;
   };
   isAuthConfigured: () => Promise<boolean>;
-  getAuthSession: () => Promise<{ user: OrbitAuthUser | null; expiresAt: string | null }>;
-  authenticateEmail: (
-    mode: 'sign-in' | 'sign-up',
-    credentials: { email: string; password: string; name?: string }
-  ) => Promise<OrbitAuthWorkflowResult>;
-  resendEmailVerificationCode: (email: string) => Promise<void>;
-  verifyEmailCode: (email: string, code: string) => Promise<OrbitAuthWorkflowResult>;
+  getAuthSession: () => Promise<{
+    user: OrbitAuthUser | null;
+    expiresAt: string | null;
+    persistenceAvailable: boolean;
+  }>;
+  signInWithGoogle: () => Promise<void>;
+  signOut: () => Promise<void>;
+  onGoogleAuthCallback: (callback: (result: { success: boolean; error?: string }) => void) => () => void;
   getAppInfo: () => Promise<OrbitAppInfo>;
   readDiagnostics: (limit?: number) => Promise<Array<{ at: string; event: string; payload: Record<string, unknown> }>>;
   readProjectMemory: () => Promise<string[]>;
@@ -447,11 +448,7 @@ export interface OrbitAuthUser {
   emailVerified: boolean;
   name: string;
   image?: string | null;
-}
-
-export interface OrbitAuthWorkflowResult {
-  status: 'authenticated' | 'verification-required' | 'no-session' | 'verified';
-  user: OrbitAuthUser | null;
+  role: 'student' | 'lecturer' | 'administrator';
 }
 
 export interface OrbitPracticalInstitution {
@@ -761,12 +758,6 @@ export interface OrbitWorkspaceSession {
 declare global {
   interface Window {
     orbitBridge?: OrbitBridge;
-    getUser: () => Promise<OrbitAuthUser | null>;
-    requestAuth: (options?: { provider?: string }) => Promise<void>;
-    signOut: () => Promise<void>;
-    onAuthenticated: (callback: (user: OrbitAuthUser) => void) => () => void;
-    onUserUpdated: (callback: (user: OrbitAuthUser | null) => void) => () => void;
-    onAuthError: (callback: (error: { message: string; path: string }) => void) => () => void;
   }
 }
 

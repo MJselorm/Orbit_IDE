@@ -9,8 +9,8 @@ import { StatusBar } from './components/StatusBar';
 import { TitleBar } from './components/TitleBar';
 import { PracticalDashboard, type DashboardTab, type PracticalExercise, type PracticalMode } from './components/PracticalDashboard';
 import { WelcomeView } from './components/WelcomeView';
-import { NeonAuthPanel } from './components/NeonAuthPanel';
-import { getAuthErrorMessage } from './services/auth-workflows.cjs';
+import { GoogleAuthPanel } from './components/GoogleAuthPanel';
+import { getAuthErrorMessage } from './services/auth-error-message';
 import { PracticalQuestionPanel } from './components/PracticalQuestionPanel';
 import { PracticalConfirmSubmitModal, PracticalSubmissionResultModal } from './components/PracticalSubmitModal';
 import {
@@ -137,17 +137,21 @@ function filesFromTree(
 
 type ActiveWorkspace = OrbitWorkspace & { id: string };
 
-type AuthenticatedUserProfile = Pick<OrbitAuthUser, 'name' | 'email'>;
+type AuthenticatedUserProfile = Pick<OrbitAuthUser, 'name' | 'email' | 'role'>;
+type RequiredAccountRole = 'student' | 'lecturer';
 type AuthGateState = 'loading' | 'unconfigured' | 'error' | 'login' | 'authenticated';
 
 const AuthGate: React.FC = () => {
   const [gateState, setGateState] = useState<AuthGateState>('loading');
   const [authUser, setAuthUser] = useState<OrbitAuthUser | null>(null);
   const [sessionExpiresAt, setSessionExpiresAt] = useState<string | null>(null);
+  const [sessionPersistenceAvailable, setSessionPersistenceAvailable] = useState(true);
   const [sessionError, setSessionError] = useState<string | null>(null);
   const [logoutError, setLogoutError] = useState<string | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
   const [authPromptOpen, setAuthPromptOpen] = useState(false);
+  const [requiredRole, setRequiredRole] = useState<RequiredAccountRole>('student');
+  const [requiredFeature, setRequiredFeature] = useState('advanced learning tools');
 
   const refreshSession = useCallback(async () => {
     setSessionError(null);
@@ -155,6 +159,7 @@ const AuthGate: React.FC = () => {
     if (!bridge) {
       setAuthUser(null);
       setSessionExpiresAt(null);
+      setSessionPersistenceAvailable(false);
       setGateState('unconfigured');
       return;
     }
@@ -162,57 +167,61 @@ const AuthGate: React.FC = () => {
       if (!(await bridge.isAuthConfigured())) {
         setAuthUser(null);
         setSessionExpiresAt(null);
+        setSessionPersistenceAvailable(false);
         setGateState('unconfigured');
         return;
       }
       const session = await bridge.getAuthSession();
       setAuthUser(session.user);
       setSessionExpiresAt(session.expiresAt);
+      setSessionPersistenceAvailable(session.persistenceAvailable);
       setGateState(session.user ? 'authenticated' : 'login');
     } catch (error) {
       setAuthUser(null);
       setSessionExpiresAt(null);
+      setSessionPersistenceAvailable(false);
       setSessionError(getAuthErrorMessage(error, 'Unable to validate your Orbit session.'));
       setGateState('error');
     }
   }, []);
 
   const openAuthPrompt = useCallback(() => {
+    setRequiredRole('student');
+    setRequiredFeature('advanced learning tools');
+    setAuthPromptOpen(true);
+    void refreshSession();
+  }, [refreshSession]);
+
+  const requestAccountAccess = useCallback((role: RequiredAccountRole, feature: string) => {
+    setRequiredRole(role);
+    setRequiredFeature(feature);
     setAuthPromptOpen(true);
     void refreshSession();
   }, [refreshSession]);
 
   useEffect(() => {
-    if (!window.orbitBridge) {
+    const bridge = window.orbitBridge;
+    if (!bridge) {
       setGateState('unconfigured');
       return;
     }
-    const stopAuthenticated = window.onAuthenticated((user) => {
-      setAuthUser(user);
-      setSessionError(null);
-      setGateState('authenticated');
-      void refreshSession();
-    });
-    const stopUserUpdated = window.onUserUpdated((user) => {
-      setAuthUser(user);
-      setSessionError(null);
-      if (!user) setSessionExpiresAt(null);
-      setGateState(user ? 'authenticated' : 'login');
-    });
-    const stopAuthError = window.onAuthError((error) => {
-      setSessionError(getAuthErrorMessage(error, 'Orbit authentication failed.'));
-    });
     const revalidate = () => {
       if (document.visibilityState !== 'visible') return;
       void refreshSession();
     };
+    const stopOAuthCallback = bridge.onGoogleAuthCallback((result) => {
+      if (result.success) {
+        setSessionError(null);
+        void refreshSession();
+      } else {
+        setSessionError(result.error ?? 'Google sign-in could not be completed.');
+      }
+    });
     void refreshSession();
     window.addEventListener('focus', revalidate);
     document.addEventListener('visibilitychange', revalidate);
     return () => {
-      stopAuthenticated();
-      stopUserUpdated();
-      stopAuthError();
+      stopOAuthCallback();
       window.removeEventListener('focus', revalidate);
       document.removeEventListener('visibilitychange', revalidate);
     };
@@ -235,7 +244,7 @@ const AuthGate: React.FC = () => {
     setLoggingOut(true);
     setLogoutError(null);
     try {
-      await window.signOut();
+      await window.orbitBridge?.signOut();
       await refreshSession();
     } catch (error) {
       setLogoutError(getAuthErrorMessage(error, 'Unable to sign out. Please try again.'));
@@ -249,6 +258,7 @@ const AuthGate: React.FC = () => {
       <AuthenticatedIDE
         authUser={authUser}
         onRequireAuth={openAuthPrompt}
+        onRequestAccountAccess={requestAccountAccess}
         onLogout={() => void handleLogout()}
         logoutError={logoutError}
         loggingOut={loggingOut}
@@ -263,7 +273,11 @@ const AuthGate: React.FC = () => {
           >
             <X size={18} aria-hidden="true" />
           </button>
-          <p className="auth-gate-reason">Sign in to run code, use the terminal, or take practical tests. Editing stays available.</p>
+          <p className="auth-gate-reason">
+            {requiredRole === 'lecturer'
+              ? `A lecturer account is required for ${requiredFeature}. Your current IDE work will stay open.`
+              : `Sign in or create an account to use ${requiredFeature}. Your current IDE work will stay open.`}
+          </p>
           {gateState === 'unconfigured' ? (
             <AuthConfigurationError />
           ) : gateState === 'error' ? (
@@ -281,8 +295,15 @@ const AuthGate: React.FC = () => {
               <p>Checking your Orbit session…</p>
             </div>
           ) : (
-            <NeonAuthPanel onAuthenticated={refreshSession} authError={sessionError} />
+            <GoogleAuthPanel
+              featureLabel={requiredFeature}
+              sessionPersistenceAvailable={sessionPersistenceAvailable}
+              authError={sessionError}
+            />
           )}
+          <button type="button" className="welcome-auth-resend auth-gate-return" onClick={() => setAuthPromptOpen(false)}>
+            Back to IDE
+          </button>
         </main>
       )}
     </>
@@ -294,7 +315,7 @@ function AuthConfigurationError() {
     <section className="auth-gate-status" role="alert">
       <ShieldCheck size={22} aria-hidden="true" />
       <h1>Orbit authentication is not configured</h1>
-      <p>Set BETTER_AUTH_URL to the deployed Orbit auth function in the repository-root .env file, then restart Orbit.</p>
+      <p>Set SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY in the local auth environment file, then restart Orbit.</p>
     </section>
   );
 }
@@ -302,10 +323,11 @@ function AuthConfigurationError() {
 const AuthenticatedIDE: React.FC<{
   authUser: AuthenticatedUserProfile | null;
   onRequireAuth: () => void;
+  onRequestAccountAccess: (role: RequiredAccountRole, feature: string) => void;
   onLogout: () => void;
   logoutError: string | null;
   loggingOut: boolean;
-}> = ({ authUser, onRequireAuth, onLogout, logoutError, loggingOut }) => {
+}> = ({ authUser, onRequireAuth, onRequestAccountAccess, onLogout, logoutError, loggingOut }) => {
   const [workspace, setWorkspace] = useState<ActiveWorkspace | null>(null);
   const [recentWorkspaces, setRecentWorkspaces] = useState<OrbitRecentWorkspace[]>([]);
   const [practicalCatalog, setPracticalCatalog] = useState<OrbitPracticalCatalog>({ courses: [], examinations: [], questions: [] });
@@ -392,11 +414,17 @@ const AuthenticatedIDE: React.FC<{
     toastTimerRef.current = window.setTimeout(() => setToast(''), 2200);
   }, []);
 
-  const requireAuth = useCallback(() => {
-    if (authUser) return true;
-    onRequireAuth();
-    return false;
-  }, [authUser, onRequireAuth]);
+  const requireAuth = useCallback((role: RequiredAccountRole = 'student', feature = 'Practice Mode') => {
+    if (!authUser) {
+      onRequestAccountAccess(role, feature);
+      return false;
+    }
+    if (role === 'lecturer' && !['lecturer', 'administrator'].includes(authUser.role)) {
+      showToast('Lecturer access is required for this feature.');
+      return false;
+    }
+    return true;
+  }, [authUser, onRequestAccountAccess, showToast]);
 
   const visibleTab = activeGroup === 'primary' ? activeTab : secondaryTab;
   const activeFile = visibleTab === WELCOME_TAB_ID ? undefined : files[visibleTab];
@@ -429,7 +457,12 @@ const AuthenticatedIDE: React.FC<{
 
   useEffect(() => {
     const bridge = window.orbitBridge;
-    if (!bridge) return;
+    if (!bridge || !authUser) {
+      setPracticalCatalog({ courses: [], examinations: [], questions: [] });
+      setPracticalAttempts([]);
+      setPracticalReport(undefined);
+      return;
+    }
     void bridge.getPracticalCatalog()
       .then((catalog) => {
         setPracticalCatalog(catalog);
@@ -438,7 +471,7 @@ const AuthenticatedIDE: React.FC<{
       .catch((error: unknown) =>
         showToast(error instanceof Error ? error.message : 'Unable to load practical catalog.')
       );
-  }, [refreshPracticalReport, showToast]);
+  }, [authUser, refreshPracticalReport, showToast]);
 
   useEffect(() => {
     saveExamLayoutPrefs(examLayout);
@@ -1422,7 +1455,6 @@ const AuthenticatedIDE: React.FC<{
   }, [openFile]);
 
   const createTerminal = useCallback(async () => {
-    if (!requireAuth()) return;
     const bridge = window.orbitBridge;
     if (!bridge) { showToast('The terminal is unavailable outside the Orbit desktop app.'); return; }
     try {
@@ -1435,7 +1467,7 @@ const AuthenticatedIDE: React.FC<{
       setDeveloperPanelView('terminal');
       setDeveloperPanelOpen(true);
     } catch (error) { showToast(error instanceof Error ? error.message : 'Unable to start terminal.'); }
-  }, [activeFile?.externalPath, requireAuth, showToast, terminalWorkingDirectory, workspace]);
+  }, [activeFile?.externalPath, showToast, terminalWorkingDirectory, workspace]);
 
   const selectTerminalWorkingDirectory = useCallback(async () => {
     const bridge = window.orbitBridge;
@@ -1466,7 +1498,6 @@ const AuthenticatedIDE: React.FC<{
       return;
     }
     if (runningExecution) return;
-    if (!requireAuth()) return;
     try {
       if (activeFile.isDirty) {
         if (activeFile.externalToken) await bridge.saveStandaloneFile(activeFile.externalToken, activeFile.content);
@@ -1484,7 +1515,7 @@ const AuthenticatedIDE: React.FC<{
       setDeveloperPanelView('output');
       setDeveloperPanelOpen(true);
     }
-  }, [activeFile, requireAuth, runningExecution, showToast, workspace]);
+  }, [activeFile, runningExecution, showToast, workspace]);
 
   const applyExamLayoutPreset = useCallback((preset: ExamLayoutPreset) => {
     const target = EXAM_LAYOUT_PRESETS[preset];
@@ -1517,7 +1548,7 @@ const AuthenticatedIDE: React.FC<{
       showToast('Open a coding workspace before starting this exercise.');
       return;
     }
-    if (!requireAuth()) return;
+    if (!requireAuth('student', 'Practice Mode')) return;
     const bridge = window.orbitBridge;
     if (!bridge) {
       showToast('Practical workspaces are available in the Orbit desktop app.');
@@ -1618,7 +1649,7 @@ const AuthenticatedIDE: React.FC<{
 
   const evaluatePractical = useCallback(async () => {
     if (!activePractical || !activeFile || !window.orbitBridge) return;
-    if (!requireAuth()) return;
+    if (!requireAuth('student', 'Practice Mode')) return;
     try {
       if (activeFile.isDirty) await saveFile(false);
       setEvaluatingPractical(true);
@@ -1649,7 +1680,7 @@ const AuthenticatedIDE: React.FC<{
 
   const submitPractical = useCallback(async (reason: 'confirmed' | 'time-expired' = 'confirmed') => {
     if (!activePractical || !window.orbitBridge || submittingPractical) return;
-    if (!requireAuth()) return;
+    if (!requireAuth('student', 'Practice Mode')) return;
     const starterPath = `practice-${activePractical.id}/${activePractical.starterFiles[0]?.path ?? 'main.py'}`;
     const targetPath = activeFile?.diskBacked ? activeFile.path : starterPath;
     try {
@@ -1773,7 +1804,6 @@ const AuthenticatedIDE: React.FC<{
     if (!bridge || !workspace || !activeFile?.diskBacked) { showToast('Open a JavaScript file in a workspace to debug it.'); return; }
     if (!['javascript', 'javascriptreact'].includes(activeFile.lang)) { showToast('The built-in debugger currently supports JavaScript files.'); return; }
     if (debugSession) { showToast('Stop the current debug session before starting another.'); return; }
-    if (!requireAuth()) return;
     let session: OrbitDebugSession | undefined;
     try {
       if (activeFile.isDirty) await bridge.writeWorkspaceFile(activeFile.path, activeFile.content);
@@ -1812,7 +1842,7 @@ const AuthenticatedIDE: React.FC<{
       }
       setDebugOutput((previous) => `${previous}${error instanceof Error ? `${error.message}\r\n` : 'Unable to start debugger.\r\n'}`);
     }
-  }, [activeFile, breakpointsByPath, debugSession, requireAuth, showToast, workspace]);
+  }, [activeFile, breakpointsByPath, debugSession, showToast, workspace]);
 
   const stopDebugging = useCallback(() => {
     if (!debugSession) return;
@@ -2024,18 +2054,21 @@ const AuthenticatedIDE: React.FC<{
             setPaletteOpen(true);
           }}
           onOpenPracticalExams={() => {
+            if (!requireAuth('student', 'Practice Mode')) return;
             setReturnMode('exams');
             setDashboardTab('courses');
             setHomeView('exams');
             void refreshPracticalReport();
           }}
           onOpenPracticeMode={() => {
+            if (!requireAuth('student', 'Practice Mode')) return;
             setReturnMode('practice');
             setDashboardTab('courses');
             setHomeView('practice');
             void refreshPracticalReport();
           }}
           onOpenExamBuilder={() => {
+            if (!requireAuth('lecturer', 'Lecturer tools')) return;
             setHomeView('builder');
           }}
         />
@@ -2043,6 +2076,9 @@ const AuthenticatedIDE: React.FC<{
         <PracticalDashboard
           mode={homeView}
           onChangeMode={(nextMode) => {
+            const requiredRole = nextMode === 'builder' ? 'lecturer' : 'student';
+            const feature = nextMode === 'builder' ? 'Lecturer tools' : 'Practice Mode';
+            if (!requireAuth(requiredRole, feature)) return;
             if (nextMode !== 'builder') setReturnMode(nextMode);
             setDashboardTab('courses');
             setHomeView(nextMode);

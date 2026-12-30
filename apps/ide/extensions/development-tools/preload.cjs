@@ -11,9 +11,18 @@ contextBridge.exposeInMainWorld('orbitBridge', {
   },
   isAuthConfigured: () => ipcRenderer.invoke('orbit:auth-configured'),
   getAuthSession: () => ipcRenderer.invoke('orbit:auth-session'),
-  authenticateEmail: (mode, credentials) => ipcRenderer.invoke('orbit:auth-email', mode, credentials),
-  resendEmailVerificationCode: (email) => ipcRenderer.invoke('orbit:auth-email-code-resend', email),
-  verifyEmailCode: (email, code) => ipcRenderer.invoke('orbit:auth-email-code-verify', email, code),
+  signInWithGoogle: () => ipcRenderer.invoke('orbit:auth-google-start'),
+  signOut: () => ipcRenderer.invoke('orbit:auth-sign-out'),
+  onGoogleAuthCallback: (callback) => {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, result) => callback(result);
+    ipcRenderer.on('orbit:auth-google-callback', listener);
+    void ipcRenderer.invoke('orbit:auth-google-callback-subscribe');
+    return () => {
+      ipcRenderer.removeListener('orbit:auth-google-callback', listener);
+      void ipcRenderer.invoke('orbit:auth-google-callback-unsubscribe');
+    };
+  },
   onCloseRequest: (callback) => {
     if (typeof callback !== 'function') {
       return () => {};
@@ -223,5 +232,3 @@ contextBridge.exposeInMainWorld('orbitBridge', {
     };
   }
 });
-
-require('@better-auth/electron/preload').setupRenderer();

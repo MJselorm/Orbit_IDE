@@ -6,6 +6,8 @@ const { execFile, spawn } = require("node:child_process");
 const { randomUUID } = require("node:crypto");
 const { fileURLToPath, pathToFileURL } = require("node:url");
 const { createUntrustedChildEnvironment } = require("./child-environment.cjs");
+const { createClient } = require("@supabase/supabase-js");
+const { createSupabaseSessionStorage } = require("./supabase-session-storage.cjs");
 const { createWorkspaceFiles } = require("./workspace-files.cjs");
 const { disposeTerminalSession } = require("./terminal-lifecycle.cjs");
 const { createGitIntegration } = require("./git-integration.cjs");
@@ -21,12 +23,13 @@ const { listWorkspaceProfiles, readProjectConfig, writeProjectConfig } = require
 const { classifyCommand, validateCommandDisclosure } = require("./command-policy.cjs");
 const { readWorkspaceState, updateWorkspaceState } = require("./workspace-state.cjs");
 const {
-  authenticateWithEmail,
-  requireAuthenticatedSession: assertAuthenticatedSession,
-  resendEmailVerificationCode,
+  completeGoogleOAuth,
+  createGoogleOAuthUrl,
+  formatSupabaseError,
+  requireAuthenticatedSession,
   restoreSession,
-  verifyEmailWithCode
-} = require("./src/services/auth-workflows.cjs");
+  signOut
+} = require("./src/services/supabase-auth.cjs");
 const {
   importCatalog,
   readCatalog,
@@ -45,6 +48,8 @@ const { createRendererServer } = require("./renderer-server.cjs");
 const { createLspManager } = require("./lsp-manager.cjs");
 const { resolveLanguageServer } = require("./lsp-config.cjs");
 const { createNotebookKernelManager } = require("./notebook-kernel.cjs");
+const { registerLinuxProtocolHandler } = require("./linux-protocol-handler.cjs");
+const { createAuthCallbackDelivery } = require("./auth-callback-delivery.cjs");
 const pty = require("node-pty");
 
 try {
@@ -52,8 +57,14 @@ try {
 } catch (error) {
   if (error.code !== "ENOENT") throw error;
 }
+try {
+  process.loadEnvFile(path.join(__dirname, "auth", ".env"));
+} catch (error) {
+  if (error.code !== "ENOENT") throw error;
+}
 for (const name of [
-  "BETTER_AUTH_SECRET",
+  "SUPABASE_SECRET_KEY",
+  "SUPABASE_JWKS_URL",
   "GOOGLE_CLIENT_ID",
   "GOOGLE_CLIENT_SECRET",
   "GITHUB_CLIENT_ID",
@@ -97,32 +108,120 @@ function sanitizeAuthUser(user) {
     email: user.email,
     emailVerified: user.emailVerified,
     name: user.name,
-    image: user.image ?? null
+    image: user.image ?? null,
+    role: user.role
   };
 }
 
-const authBaseUrl = process.env.BETTER_AUTH_URL?.trim();
-let authClient = null;
-if (authBaseUrl) {
-  const { createAuthClient } = require("better-auth/client");
-  const { emailOTPClient } = require("better-auth/client/plugins");
-  const { electronClient } = require("@better-auth/electron/client");
-  const { storage } = require("@better-auth/electron/storage");
-  authClient = createAuthClient({
-    baseURL: authBaseUrl,
-    plugins: [
-      electronClient({
-        signInURL: new URL("/sign-in", authBaseUrl),
-        protocol: { scheme: "com.mjselorm.orbit" },
-        storage: storage(),
-        sanitizeUser: sanitizeAuthUser
-      }),
-      emailOTPClient()
-    ]
+const supabaseUrl = process.env.SUPABASE_URL?.trim();
+const supabasePublishableKey = process.env.SUPABASE_PUBLISHABLE_KEY?.trim();
+const supabaseSessionStorage = createSupabaseSessionStorage({
+  safeStorage,
+  filePath: path.join(app.getPath("userData"), "supabase-session.bin")
+});
+const authClient = supabaseUrl && supabasePublishableKey
+  ? createClient(supabaseUrl, supabasePublishableKey, {
+    auth: {
+      autoRefreshToken: true,
+      detectSessionInUrl: false,
+      flowType: "pkce",
+      persistSession: true,
+      storage: supabaseSessionStorage,
+      storageKey: "orbit-supabase-session"
+    }
+  })
+  : null;
+const AUTH_PROTOCOL = "com.mjselorm.orbit";
+const AUTH_REDIRECT_URL = `${AUTH_PROTOCOL}://auth/callback`;
+app.setName("Orbit IDE");
+const hasSingleInstanceLock = app.requestSingleInstanceLock();
+const authCallbackDelivery = createAuthCallbackDelivery();
+
+function isGoogleAuthCallbackUrl(value) {
+  try {
+    const url = new URL(value);
+    return url.protocol === `${AUTH_PROTOCOL}:` && url.hostname === "auth" && url.pathname === "/callback";
+  } catch {
+    return false;
+  }
+}
+
+const initialAuthCallbackUrl = process.argv.find((argument) => isGoogleAuthCallbackUrl(argument));
+
+function getExistingOrbitWindow() {
+  return BrowserWindow.getAllWindows().find((candidate) =>
+    !candidate.isDestroyed() && candidate.webContents && !candidate.webContents.isDestroyed()
+  ) ?? null;
+}
+
+function focusExistingOrbitWindow() {
+  const window = getExistingOrbitWindow();
+  if (!window) return;
+  if (window.isMinimized()) window.restore();
+  window.show();
+  window.focus();
+}
+
+function sendGoogleAuthCallback(result) {
+  authCallbackDelivery.publish(result);
+}
+
+async function handleGoogleAuthCallback(rawUrl) {
+  if (!isGoogleAuthCallbackUrl(rawUrl)) return;
+  try {
+    const callback = new URL(rawUrl);
+    const hashParams = new URLSearchParams(callback.hash.replace(/^#/, ""));
+    const providerError = callback.searchParams.get("error_description")
+      || callback.searchParams.get("error")
+      || hashParams.get("error_description")
+      || hashParams.get("error");
+    if (providerError) throw new Error(providerError.slice(0, 300));
+
+    const code = callback.searchParams.get("code") || hashParams.get("code");
+    if (!authClient) throw new Error("Google sign-in is not configured.");
+
+    if (code) {
+      if (code.length > 8192) throw new Error("Google sign-in returned an invalid authorization callback.");
+      await completeGoogleOAuth(authClient, code);
+    } else {
+      const accessToken = callback.searchParams.get("access_token") || hashParams.get("access_token");
+      const refreshToken = callback.searchParams.get("refresh_token") || hashParams.get("refresh_token");
+      if (!accessToken || !refreshToken) {
+        throw new Error("Google sign-in returned an invalid authorization callback.");
+      }
+      const sessionResult = await authClient.auth.setSession({
+        access_token: accessToken,
+        refresh_token: refreshToken
+      });
+      if (sessionResult.error) throw sessionResult.error;
+      await restoreSession(authClient);
+    }
+
+    sendGoogleAuthCallback({ success: true });
+  } catch (error) {
+    const message = formatSupabaseError(error, "Unable to complete Google sign-in.");
+    void appendDiagnostic(diagnosticDirectory, "google-auth-callback-error", {
+      message
+    });
+    sendGoogleAuthCallback({
+      success: false,
+      error: message
+    });
+  }
+}
+
+if (hasSingleInstanceLock) {
+  app.on("second-instance", async (_event, commandLine) => {
+    const callbackUrl = commandLine.find((argument) => isGoogleAuthCallbackUrl(argument));
+    if (callbackUrl) await handleGoogleAuthCallback(callbackUrl);
+    focusExistingOrbitWindow();
   });
-  authClient.setupMain({
-    getWindow: () => BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? null
+  app.on("open-url", (event, url) => {
+    event.preventDefault();
+    void handleGoogleAuthCallback(url);
   });
+} else {
+  app.quit();
 }
 
 const ALLOWED_WINDOW_ACTIONS = new Set(["minimize", "toggle-maximize", "close"]);
@@ -730,60 +829,54 @@ function createWindow(rendererUrl) {
   return win;
 }
 
+const STUDENT_ROLES = ["student", "lecturer", "administrator"];
+const LECTURER_ROLES = ["lecturer", "administrator"];
+const accountDataDirectory = (userId) => path.join(
+  app.getPath("userData"),
+  "accounts",
+  Buffer.from(userId).toString("base64url")
+);
+
 ipcMain.handle("orbit:auth-configured", () => Boolean(authClient));
+ipcMain.handle("orbit:auth-google-callback-subscribe", (event) => {
+  authCallbackDelivery.subscribe(event.sender);
+});
+ipcMain.handle("orbit:auth-google-callback-unsubscribe", (event) => {
+  authCallbackDelivery.unsubscribe(event.sender);
+});
 ipcMain.handle("orbit:auth-session", async () => {
-  if (!authClient) throw new Error("Orbit authentication is not configured.");
-  const result = await restoreSession(authClient);
-  if (result.status !== "authenticated") return { user: null, expiresAt: null };
-  const expiresAt = result.session.expiresAt instanceof Date
-    ? result.session.expiresAt
-    : new Date(result.session.expiresAt);
-  if (!Number.isFinite(expiresAt.getTime())) {
-    throw new Error("Better Auth returned an invalid session expiration.");
+  const persistenceAvailable = supabaseSessionStorage.isPersistent();
+  if (!authClient) return { user: null, expiresAt: null, persistenceAvailable };
+  try {
+    const result = await restoreSession(authClient);
+    if (result.status !== "authenticated") return { user: null, expiresAt: null, persistenceAvailable };
+    const expiresAt = new Date(result.session.expires_at * 1000);
+    if (!Number.isFinite(expiresAt.getTime())) {
+      throw new Error("Supabase returned an invalid session expiration.");
+    }
+    return {
+      user: sanitizeAuthUser(result.user),
+      expiresAt: expiresAt.toISOString(),
+      persistenceAvailable
+    };
+  } catch (error) {
+    const message = formatSupabaseError(error, "Unable to validate the Supabase session.");
+    void appendDiagnostic(diagnosticDirectory, "auth-session-error", { message });
+    throw new Error(message);
   }
-  return {
-    user: sanitizeAuthUser(result.user),
-    expiresAt: expiresAt.toISOString()
-  };
 });
-ipcMain.handle("orbit:auth-email", async (_event, mode, credentials) => {
+ipcMain.handle("orbit:auth-google-start", async () => {
   if (!authClient) throw new Error("Orbit authentication is not configured.");
-  if (mode !== "sign-in" && mode !== "sign-up") {
-    throw new Error("Choose sign in or account creation.");
+  const authorizeUrl = new URL(await createGoogleOAuthUrl(authClient, AUTH_REDIRECT_URL));
+  const configuredOrigin = new URL(supabaseUrl).origin;
+  if (authorizeUrl.origin !== configuredOrigin || authorizeUrl.pathname !== "/auth/v1/authorize") {
+    throw new Error("Supabase returned an unexpected Google authorization URL.");
   }
-  if (!credentials || typeof credentials !== "object") {
-    throw new Error("Enter your email and password.");
-  }
-  const email = typeof credentials.email === "string" ? credentials.email.trim() : "";
-  const password = typeof credentials.password === "string" ? credentials.password : "";
-  if (!email || !password) throw new Error("Enter your email and password.");
-  if (mode === "sign-up" && password.length < 8) {
-    throw new Error("Use a password with at least 8 characters.");
-  }
-  const name = typeof credentials.name === "string" && credentials.name.trim()
-    ? credentials.name.trim()
-    : email;
-  const result = await authenticateWithEmail(authClient, mode, { email, password, name });
-  return {
-    status: result.status,
-    user: sanitizeAuthUser(result.user)
-  };
+  await shell.openExternal(authorizeUrl.toString());
 });
-ipcMain.handle("orbit:auth-email-code-resend", async (_event, email) => {
-  if (!authClient) throw new Error("Orbit authentication is not configured.");
-  if (typeof email !== "string" || !email.trim()) throw new Error("Enter your email address.");
-  await resendEmailVerificationCode(authClient, email.trim());
-});
-ipcMain.handle("orbit:auth-email-code-verify", async (_event, email, code) => {
-  if (!authClient) throw new Error("Orbit authentication is not configured.");
-  if (typeof email !== "string" || !email.trim() || typeof code !== "string" || !/^\d{6}$/.test(code.trim())) {
-    throw new Error("Enter the 6-digit verification code sent to your email.");
-  }
-  const result = await verifyEmailWithCode(authClient, email.trim(), code.trim());
-  return {
-    status: result.status,
-    user: sanitizeAuthUser(result.user)
-  };
+ipcMain.handle("orbit:auth-sign-out", async () => {
+  if (!authClient) return;
+  await signOut(authClient);
 });
 
 ipcMain.handle("orbit:app-info", () => ({
@@ -903,10 +996,6 @@ async function evaluateQuestionFile(question, relativePath, mode = "visible") {
   if (path.extname(sourcePath).toLowerCase() !== ".py") {
     throw new Error("Automated practical evaluation currently supports Python files only.");
   }
-  const runtimes = await installedRuntimes();
-  if (!runtimes.python) {
-    throw new Error("Python was not found on PATH.");
-  }
   const tests = [
     ...(question.visibleTests ?? []).map((test) => ({ ...test, visible: true })),
     ...(question.hiddenTests ?? []).map((test) => ({ ...test, visible: false }))
@@ -927,14 +1016,17 @@ async function evaluateQuestionFile(question, relativePath, mode = "visible") {
 }
 
 ipcMain.handle("orbit:practicals-read", async () => {
+  await requireAuthenticatedSession(authClient, STUDENT_ROLES);
   const catalog = await readCatalog(app.getPath("userData"));
   return sanitizeCatalogForRenderer(catalog);
 });
 ipcMain.handle("orbit:practicals-write", async (_event, catalog) => {
+  await requireAuthenticatedSession(authClient, LECTURER_ROLES);
   const saved = await writeCatalog(app.getPath("userData"), catalog, { preserveHiddenTests: true });
   return sanitizeCatalogForRenderer(saved);
 });
 ipcMain.handle("orbit:practicals-import", async (event) => {
+  await requireAuthenticatedSession(authClient, LECTURER_ROLES);
   const win = BrowserWindow.fromWebContents(event.sender);
   const picked = await dialog.showOpenDialog(win ?? undefined, {
     title: "Import Institution Practical Catalog",
@@ -953,7 +1045,7 @@ ipcMain.handle("orbit:practicals-import", async (event) => {
   return sanitizeCatalogForRenderer(saved);
 });
 ipcMain.handle("orbit:practicals-evaluate", async (_event, questionId, relativePath, options) => {
-  await assertAuthenticatedSession(authClient);
+  await requireAuthenticatedSession(authClient, STUDENT_ROLES);
   if (typeof questionId !== "string" || typeof relativePath !== "string") {
     throw new Error("Invalid practical evaluation request.");
   }
@@ -963,22 +1055,28 @@ ipcMain.handle("orbit:practicals-evaluate", async (_event, questionId, relativeP
   const mode = options && options.mode === "all" ? "all" : "visible";
   return evaluateQuestionFile(question, relativePath, mode);
 });
-ipcMain.handle("orbit:practicals-attempts", async () => readAttempts(app.getPath("userData")));
+ipcMain.handle("orbit:practicals-attempts", async () => {
+  const { user } = await requireAuthenticatedSession(authClient, STUDENT_ROLES);
+  return readAttempts(accountDataDirectory(user.id));
+});
 ipcMain.handle("orbit:practicals-report", async () => {
-  const userData = app.getPath("userData");
-  const [catalog, attempts] = await Promise.all([readCatalog(userData), readAttempts(userData)]);
+  const { user } = await requireAuthenticatedSession(authClient, STUDENT_ROLES);
+  const [catalog, attempts] = await Promise.all([
+    readCatalog(app.getPath("userData")),
+    readAttempts(accountDataDirectory(user.id))
+  ]);
   return {
     attempts,
     report: buildPerformanceReport(attempts, sanitizeCatalogForRenderer(catalog))
   };
 });
 ipcMain.handle("orbit:practicals-submit", async (_event, submission) => {
-  await assertAuthenticatedSession(authClient);
+  const { user } = await requireAuthenticatedSession(authClient, STUDENT_ROLES);
   if (!submission || typeof submission.questionId !== "string") {
     throw new Error("Invalid practical submission.");
   }
-  const userData = app.getPath("userData");
-  const catalog = await readCatalog(userData);
+  const catalog = await readCatalog(app.getPath("userData"));
+  const userData = accountDataDirectory(user.id);
   const question = catalog.questions.find((item) => item.id === submission.questionId);
   if (!question) throw new Error("The practical question was not found.");
   const examination = catalog.examinations.find((item) => item.id === question.examinationId);
@@ -1405,77 +1503,14 @@ ipcMain.handle("orbit:agent-action-apply-files", async (_event, taskId, actionId
       detail: `Applied ${applied.length} reviewed file change${applied.length === 1 ? "" : "s"}.`
     });
   } catch (error) {
-    await reportAgentActionResult(taskId, actionId, {
-      status: "FAILED",
-      detail: error.message
-    });
+    await reportAgentActionResult(taskId, actionId, { status: "FAILED", detail: error.message });
     throw error;
   }
 });
-ipcMain.handle("orbit:agent-command-review", async (_event, taskId, actionId) => {
-  return getAgentCommandReview(taskId, actionId);
-});
-ipcMain.handle("orbit:agent-command-run", async (event, taskId, actionId) => {
-  await assertAuthenticatedSession(authClient);
-  const action = await getCurrentWorkspaceAction(taskId, actionId);
-  if (action.status !== "RUNNING" || action.kind !== "command") {
-    throw new Error("Only a running, approved command action can be executed.");
-  }
-  let review;
-  try {
-    review = await getAgentCommandReview(taskId, actionId);
-  } catch (error) {
-    await reportAgentActionResult(taskId, actionId, {
-      status: "FAILED",
-      detail: `Command validation failed before execution: ${error.message}`
-    });
-    throw error;
-  }
-  const cwd = await workspaceFiles.resolveDirectory(review.cwd);
-  const executionId = randomUUID();
-  const child = spawn(review.command, {
-    cwd,
-    env: createUntrustedChildEnvironment(),
-    shell: true,
-    windowsHide: true
-  });
-  const run = {
-    executionId,
-    actionId,
-    taskId,
-    sender: event.sender,
-    child,
-    stdout: "",
-    stderr: "",
-    cancelRequested: false,
-    finished: false,
-    timedOut: false,
-    timeout: undefined
-  };
-  agentCommandProcesses.set(executionId, run);
-  run.timeout = setTimeout(() => {
-    run.timedOut = true;
-    void killAgentCommand(run);
-  }, 10 * 60 * 1000);
-  child.stdout.on("data", (chunk) => appendCommandOutput(run, "stdout", chunk));
-  child.stderr.on("data", (chunk) => appendCommandOutput(run, "stderr", chunk));
-  child.once("error", (error) => void finishAgentCommand(run, null, error));
-  child.once("close", (code) => void finishAgentCommand(run, code, null));
-  return executionId;
-});
-ipcMain.handle("orbit:agent-command-cancel", async (_event, taskId, actionId) => {
-  const action = await getCurrentWorkspaceAction(taskId, actionId);
-  const run = [...agentCommandProcesses.values()].find((item) =>
-    item.taskId === taskId && item.actionId === actionId
-  );
-  if (!run) throw new Error("The command is no longer running.");
-  if (action.status !== "RUNNING") throw new Error("The command action is no longer running.");
-  await killAgentCommand(run);
-});
+ipcMain.handle("orbit:agent-command-review", async (_event, taskId, actionId) => getAgentCommandReview(taskId, actionId));
+
 ipcMain.handle("orbit:git-status", () => gitIntegration.getStatus());
-ipcMain.handle("orbit:git-diff", (_event, relativePath, staged) =>
-  gitIntegration.getDiff(relativePath, staged)
-);
+ipcMain.handle("orbit:git-diff", (_event, relativePath, staged) => gitIntegration.getDiff(relativePath, staged));
 ipcMain.handle("orbit:git-stage", (_event, paths) => gitIntegration.stage(paths));
 ipcMain.handle("orbit:git-unstage", (_event, paths) => gitIntegration.unstage(paths));
 ipcMain.handle("orbit:git-commit", (_event, message) => gitIntegration.commit(message));
@@ -1491,35 +1526,24 @@ ipcMain.handle("orbit:terminal-create", async (event, relativeCwd = "") => {
   if (typeof relativeCwd !== "string") throw new Error("The terminal working directory is invalid.");
   const root = workspaceFiles.getRootOrNull();
   let cwd;
-  if (root) {
-    cwd = await workspaceFiles.resolveDirectory(relativeCwd);
-  } else if (relativeCwd) {
+  if (root) cwd = await workspaceFiles.resolveDirectory(relativeCwd);
+  else if (relativeCwd) {
     if (!path.isAbsolute(relativeCwd)) throw new Error("Choose an absolute terminal directory outside a workspace.");
     cwd = await fs.realpath(relativeCwd);
-    if (!(await fs.stat(cwd)).isDirectory()) throw new Error("The terminal working directory must be a folder.");
-  } else {
-    cwd = app.getPath("home");
-  }
+  } else cwd = app.getPath("home");
   const shell = process.platform === "win32"
     ? path.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
     : process.env.SHELL || "/bin/sh";
-  const shellArgs = process.platform === "win32" ? ["-NoLogo"] : [];
-  const processHandle = pty.spawn(shell, shellArgs, {
-    name: "xterm-256color",
-    cols: 80,
-    rows: 24,
-    cwd,
+  const processHandle = pty.spawn(shell, process.platform === "win32" ? ["-NoLogo"] : [], {
+    name: "xterm-256color", cols: 80, rows: 24, cwd,
     env: { ...createUntrustedChildEnvironment(), TERM: "xterm-256color" }
   });
   const id = `terminal-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const session = { process: processHandle, ownerId: event.sender.id, subscriptions: [], attached: false, outputBuffer: "" };
   terminalSessions.set(id, session);
   session.subscriptions.push(processHandle.onData((data) => {
-    if (!session.attached) {
-      session.outputBuffer = `${session.outputBuffer}${data}`.slice(-1_000_000);
-    } else if (!event.sender.isDestroyed()) {
-      event.sender.send("orbit:terminal-data", { id, data });
-    }
+    if (!session.attached) session.outputBuffer = `${session.outputBuffer}${data}`.slice(-1_000_000);
+    else if (!event.sender.isDestroyed()) event.sender.send("orbit:terminal-data", { id, data });
   }));
   session.subscriptions.push(processHandle.onExit(({ exitCode, signal }) => {
     terminalSessions.delete(id);
@@ -1528,7 +1552,6 @@ ipcMain.handle("orbit:terminal-create", async (event, relativeCwd = "") => {
   }));
   return { id, title: shell.split(/[\\/]/).pop() || "Terminal", cwd };
 });
-
 ipcMain.handle("orbit:terminal-start", (event, id) => {
   const session = terminalSessions.get(id);
   if (!session || session.ownerId !== event.sender.id) throw new Error("The terminal session is unavailable.");
@@ -1540,38 +1563,18 @@ ipcMain.on("orbit:terminal-attach", (event, id) => {
   const session = terminalSessions.get(id);
   if (!session || session.ownerId !== event.sender.id) return;
   session.attached = true;
-  if (session.outputBuffer && !event.sender.isDestroyed()) {
-    event.sender.send("orbit:terminal-data", { id, data: session.outputBuffer });
-  }
+  if (session.outputBuffer && !event.sender.isDestroyed()) event.sender.send("orbit:terminal-data", { id, data: session.outputBuffer });
   session.outputBuffer = "";
 });
-
-ipcMain.handle("orbit:terminal-select-cwd", async (event) => {
-  const root = workspaceFiles.getRootOrNull() || app.getPath("home");
-  const win = BrowserWindow.fromWebContents(event.sender);
-  const result = await dialog.showOpenDialog(win, {
-    title: "Select Terminal Working Directory",
-    defaultPath: root,
-    properties: ["openDirectory"]
-  });
-  if (result.canceled || result.filePaths.length === 0) return null;
-  const selected = await fs.realpath(result.filePaths[0]);
-  const workspaceRoot = workspaceFiles.getRootOrNull();
-  if (!workspaceRoot) return { relativePath: selected, path: selected };
-  const relative = path.relative(workspaceRoot, selected);
-  if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
-    throw new Error("Terminal working directories must remain inside the open workspace.");
-  }
-  return { relativePath: relative.split(path.sep).join("/"), path: selected };
-});
-
 ipcMain.on("orbit:terminal-input", (event, id, data) => {
   const session = terminalSessions.get(id);
   if (session?.ownerId === event.sender.id && typeof data === "string" && data.length <= 65536) session.process.write(data);
 });
 ipcMain.on("orbit:terminal-resize", (event, id, cols, rows) => {
   const session = terminalSessions.get(id);
-  if (session?.ownerId === event.sender.id && Number.isInteger(cols) && Number.isInteger(rows) && cols > 1 && rows > 1) session.process.resize(Math.min(cols, 500), Math.min(rows, 300));
+  if (session?.ownerId === event.sender.id && Number.isInteger(cols) && Number.isInteger(rows) && cols > 1 && rows > 1) {
+    session.process.resize(Math.min(cols, 500), Math.min(rows, 300));
+  }
 });
 ipcMain.handle("orbit:terminal-close", async (event, id) => {
   const session = terminalSessions.get(id);
@@ -1583,206 +1586,39 @@ ipcMain.handle("orbit:execution-run", async (event, relativePath, externalToken)
   await assertAuthenticatedSession(authClient);
   return startExecution(event, relativePath, externalToken);
 });
-ipcMain.handle("orbit:notebook-cell-run", async (event, relativePath, kernelId, code) => {
-  await assertAuthenticatedSession(authClient);
-  if (typeof code !== "string" || code.length > 1024 * 1024) {
-    throw new Error("Notebook cells must contain less than 1 MB of source code.");
-  }
-  const sourcePath = await workspaceFiles.resolveFile(relativePath);
-  if (path.extname(sourcePath).toLowerCase() !== ".ipynb") {
-    throw new Error("Notebook cells can only run from an .ipynb file.");
-  }
-  const python = (await installedRuntimes()).python;
-  if (!python) throw new Error("Python was not found on PATH.");
-  return notebookKernels.execute({
-    kernelId,
-    ownerId: event.sender.id,
-    cwd: workspaceFiles.getRoot(),
-    command: python,
-    env: createUntrustedChildEnvironment(),
-    code
-  });
-});
 ipcMain.handle("orbit:execution-stop", (event, id) => {
   const run = executionProcesses.get(id);
   if (run?.ownerId === event.sender.id) stopExecution(id);
 });
 ipcMain.on("orbit:execution-input", (event, id, data) => {
   const run = executionProcesses.get(id);
-  if (run?.ownerId === event.sender.id && typeof data === "string" && data.length <= 65536 && run.child?.stdin?.writable) {
-    run.child.stdin.write(data);
-  }
+  if (run?.ownerId === event.sender.id && typeof data === "string" && data.length <= 65536 && run.child?.stdin?.writable) run.child.stdin.write(data);
 });
 
-ipcMain.handle("orbit:debug-start", async (event, relativePath) => {
-  await assertAuthenticatedSession(authClient);
-  const sourcePath = await workspaceFiles.resolveFile(relativePath);
-  if (![".js", ".mjs", ".cjs"].includes(path.extname(sourcePath).toLowerCase())) {
-    throw new Error("The built-in debugger currently supports JavaScript files.");
-  }
-  const id = `debug-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  const adapter = createNodeDebugAdapter({
-    sourcePath,
-    cwd: workspaceFiles.getRoot(),
-    onEvent: (dapEvent) => emitExecution(event.sender, "orbit:debug-event", { id, dapEvent }),
-    onExit: () => debugSessions.delete(id)
-  });
-  debugSessions.set(id, { adapter, ownerId: event.sender.id });
-  try {
-    await adapter.ready;
-  } catch (error) {
-    debugSessions.delete(id);
-    throw error;
-  }
-  return { id, path: relativePath };
-});
-ipcMain.handle("orbit:debug-request", async (event, id, request) => {
-  const session = debugSessions.get(id);
-  if (!session || session.ownerId !== event.sender.id) {
-    throw new Error("The debug session is unavailable.");
-  }
-  return session.adapter.request(request);
-});
-ipcMain.handle("orbit:debug-stop", async (event, id) => {
-  const session = debugSessions.get(id);
-  if (session?.ownerId === event.sender.id) {
-    debugSessions.delete(id);
-    session.adapter.close();
-  }
-});
-
-ipcMain.handle("orbit:workspace-search", async (_event, query, folder) =>
-  workspaceFiles.search(query, folder)
-);
-
-ipcMain.handle("orbit:workspace-open-file", async (event) => {
-  const root = workspaceFiles.getRoot();
-  const win = BrowserWindow.fromWebContents(event.sender);
-  const result = await dialog.showOpenDialog(win, {
-    title: "Open File",
-    defaultPath: root,
-    properties: ["openFile"],
-    filters: [{ name: "All Files", extensions: ["*"] }]
-  });
-  if (result.canceled || result.filePaths.length === 0) {
-    return null;
-  }
-  const relativePath = workspaceFiles.toRelativePath(result.filePaths[0]);
-  return { path: relativePath, content: await workspaceFiles.readFile(relativePath) };
-});
-
-ipcMain.handle("orbit:standalone-open-file", async (event) => {
-  const root = workspaceFiles.getRootOrNull();
-  const win = BrowserWindow.fromWebContents(event.sender);
-  const result = await dialog.showOpenDialog(win, {
-    title: "Open File",
-    defaultPath: root || app.getPath("documents"),
-    properties: ["openFile"],
-    filters: [{ name: "All Files", extensions: ["*"] }]
-  });
-  if (result.canceled || !result.filePaths[0]) return null;
-  const filePath = await fs.realpath(result.filePaths[0]);
-  const stats = await fs.stat(filePath);
-  if (!stats.isFile()) throw new Error("The selected item is not a file.");
-  if (stats.size > 5 * 1024 * 1024) throw new Error("Files larger than 5 MB cannot be opened in the editor.");
-  const token = randomUUID();
-  standaloneFiles.set(token, { path: filePath, ownerId: event.sender.id });
-  return { path: filePath, content: await fs.readFile(filePath, "utf8"), token };
-});
-
-ipcMain.handle("orbit:standalone-create-file", async (event) => {
-  const win = BrowserWindow.fromWebContents(event.sender);
-  const result = await dialog.showSaveDialog(win, {
-    title: "Create File",
-    defaultPath: path.join(app.getPath("documents"), "untitled.txt"),
-    properties: ["showOverwriteConfirmation"]
-  });
-  if (result.canceled || !result.filePath) return null;
-  await fs.writeFile(result.filePath, "", { flag: "wx" });
-  const filePath = await fs.realpath(result.filePath);
-  const token = randomUUID();
-  standaloneFiles.set(token, { path: filePath, ownerId: event.sender.id });
-  return { path: filePath, token };
-});
-
-ipcMain.handle("orbit:standalone-save-file", async (event, token, content) => {
-  const opened = standaloneFiles.get(token);
-  if (!opened || opened.ownerId !== event.sender.id || typeof content !== "string") {
-    throw new Error("The standalone file is unavailable.");
-  }
-  await fs.writeFile(opened.path, content, "utf8");
-});
-
-ipcMain.handle("orbit:standalone-save-as", async (event, suggestedPath, content) => {
-  if (typeof suggestedPath !== "string" || typeof content !== "string") {
-    throw new Error("The file save request is invalid.");
-  }
-  const win = BrowserWindow.fromWebContents(event.sender);
-  const result = await dialog.showSaveDialog(win, {
-    title: "Save File As",
-    defaultPath: path.isAbsolute(suggestedPath)
-      ? suggestedPath
-      : path.join(app.getPath("documents"), path.basename(suggestedPath)),
-    properties: ["showOverwriteConfirmation"]
-  });
-  if (result.canceled || !result.filePath) return null;
-  await fs.writeFile(result.filePath, content, "utf8");
-  const filePath = await fs.realpath(result.filePath);
-  const token = randomUUID();
-  standaloneFiles.set(token, { path: filePath, ownerId: event.sender.id });
-  return { path: filePath, token };
-});
-
+ipcMain.handle("orbit:workspace-search", async (_event, query, folder) => workspaceFiles.search(query, folder));
 ipcMain.handle("orbit:workspace-read-file", async (_event, relativePath) => {
   assertWorkspacePath(relativePath);
   return workspaceFiles.readFile(relativePath);
 });
-
 ipcMain.handle("orbit:workspace-write-file", async (_event, relativePath, content) => {
   assertWorkspacePath(relativePath);
   const result = await workspaceFiles.writeFile(relativePath, content);
   lspManager.saveDocumentsForPath(relativePath, content);
   return result;
 });
-ipcMain.handle("orbit:workspace-apply-changes", async (_event, changes) => workspaceFiles.applyChanges(changes));
-
-ipcMain.handle("orbit:workspace-save-as", async (event, suggestedPath, content) => {
-  assertWorkspacePath(suggestedPath);
-  const win = BrowserWindow.fromWebContents(event.sender);
-  const root = workspaceFiles.getRoot();
-  const suggestedAbsolutePath = path.join(root, ...suggestedPath.split("/"));
-  const result = await dialog.showSaveDialog(win, {
-    title: "Save File As",
-    defaultPath: suggestedAbsolutePath,
-    properties: ["showOverwriteConfirmation"]
-  });
-  if (result.canceled || !result.filePath) {
-    return null;
-  }
-  const relativePath = workspaceFiles.toRelativePath(result.filePath);
-  await workspaceFiles.writeFile(relativePath, content);
-  return { path: relativePath };
-});
-
 ipcMain.handle("orbit:workspace-create-file", async (_event, relativePath) => {
   assertWorkspacePath(relativePath);
   return workspaceFiles.createFile(relativePath);
 });
-
 ipcMain.handle("orbit:workspace-create-folder", async (_event, relativePath) => {
   assertWorkspacePath(relativePath);
   return workspaceFiles.createFolder(relativePath);
 });
-
-ipcMain.handle(
-  "orbit:workspace-rename",
-  async (_event, oldRelativePath, newRelativePath) => {
-    assertWorkspacePath(oldRelativePath);
-    assertWorkspacePath(newRelativePath);
-    return workspaceFiles.renameEntry(oldRelativePath, newRelativePath);
-  }
-);
-
+ipcMain.handle("orbit:workspace-rename", async (_event, oldRelativePath, newRelativePath) => {
+  assertWorkspacePath(oldRelativePath);
+  assertWorkspacePath(newRelativePath);
+  return workspaceFiles.renameEntry(oldRelativePath, newRelativePath);
+});
 ipcMain.handle("orbit:workspace-delete", async (_event, relativePath) => {
   assertWorkspacePath(relativePath);
   return workspaceFiles.deleteEntry(relativePath, path.join(app.getPath("userData"), "deleted-entries"));
@@ -1790,31 +1626,19 @@ ipcMain.handle("orbit:workspace-delete", async (_event, relativePath) => {
 ipcMain.handle("orbit:workspace-delete-undo", async (_event, token) => workspaceFiles.undoDelete(token));
 
 ipcMain.on("orbit:window-control", (event, action) => {
-  if (!ALLOWED_WINDOW_ACTIONS.has(action)) {
-    return;
-  }
+  if (!ALLOWED_WINDOW_ACTIONS.has(action)) return;
   const win = BrowserWindow.fromWebContents(event.sender);
-  if (!win || win.isDestroyed()) {
-    return;
-  }
-  if (action === "minimize") {
-    win.minimize();
-  } else if (action === "toggle-maximize") {
-    if (win.isMaximized()) {
-      win.unmaximize();
-    } else {
-      win.maximize();
-    }
-  } else if (action === "close") {
-    win.close();
-  }
+  if (!win || win.isDestroyed()) return;
+  if (action === "minimize") win.minimize();
+  else if (action === "toggle-maximize") {
+    if (win.isMaximized()) win.unmaximize();
+    else win.maximize();
+  } else if (action === "close") win.close();
 });
 
 ipcMain.on("orbit:allow-close", (event) => {
   const win = BrowserWindow.fromWebContents(event.sender);
-  if (!win || win.isDestroyed()) {
-    return;
-  }
+  if (!win || win.isDestroyed()) return;
   approvedCloseWindows.add(win);
   win.close();
 });
@@ -1824,15 +1648,40 @@ app.whenReady().then(async () => {
   if (!rendererUrl) {
     productionRendererServer = createRendererServer(path.join(__dirname, "dist"));
     rendererUrl = await productionRendererServer.listen();
-    productionRendererUrl = rendererUrl;
   }
+  productionRendererUrl = rendererUrl;
   createWindow(rendererUrl);
 
-  app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow(rendererUrl);
+  if (process.platform === "linux") {
+    try {
+      await registerLinuxProtocolHandler({
+        protocol: AUTH_PROTOCOL,
+        name: "Orbit IDE",
+        executable: process.execPath,
+        args: [app.getAppPath()],
+        homeDirectory: app.getPath("home")
+      });
+    } catch (error) {
+      void appendDiagnostic(diagnosticDirectory, "protocol-handler-registration-failed", {
+        message: error instanceof Error ? error.message : String(error)
+      });
     }
+  }
+
+  if (initialAuthCallbackUrl) {
+    await handleGoogleAuthCallback(initialAuthCallbackUrl);
+  }
+}).catch((error) => {
+  recordFatalProcessError("app-startup-failed", {
+    message: error instanceof Error ? error.message : String(error),
+    stack: error instanceof Error ? error.stack : undefined
   });
+});
+
+app.on("activate", () => {
+  if (BrowserWindow.getAllWindows().length === 0 && productionRendererUrl) {
+    createWindow(productionRendererUrl);
+  }
 });
 
 app.on("will-quit", () => {
@@ -1854,9 +1703,7 @@ app.on("window-all-closed", () => {
   notebookKernels.closeAll();
   closeAllDebugSessions();
   agentServiceClient?.stop();
-  if (process.platform !== "darwin") {
-    app.quit();
-  }
+  if (process.platform !== "darwin") app.quit();
 });
 
 let lspShutdownPromise;
