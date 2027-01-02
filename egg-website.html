@@ -1,0 +1,375 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f8f4e9">
+    <meta name="description" content="Meet Eggcellent Farms and discover fresh, farm-raised eggs for your kitchen.">
+    <title>Eggcellent Farms — Fresh Eggs, Happier Mornings</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --ink: #292b22;
+        --muted: #686a5e;
+        --paper: #f8f4e9;
+        --card: #fffdf7;
+        --green: #355b42;
+        --green-dark: #284634;
+        --gold: #e7bd61;
+        --line: #e8e1cf;
+      }
+
+      * { box-sizing: border-box; }
+
+      html { scroll-behavior: smooth; }
+
+      body {
+        margin: 0;
+        background: var(--paper);
+        color: var(--ink);
+        font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+        line-height: 1.6;
+      }
+
+      a { color: inherit; }
+
+      .site-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1.5rem;
+        max-width: 1120px;
+        margin: 0 auto;
+        padding: 1.25rem 1.5rem;
+      }
+
+      .brand {
+        color: var(--green);
+        font-size: 1.15rem;
+        font-weight: 800;
+        letter-spacing: -0.03em;
+        text-decoration: none;
+      }
+
+      .brand span { margin-right: 0.4rem; }
+
+      nav { display: flex; flex-wrap: wrap; gap: 1.35rem; }
+
+      nav a {
+        color: var(--muted);
+        font-size: 0.92rem;
+        font-weight: 650;
+        text-decoration: none;
+      }
+
+      nav a:hover, nav a:focus-visible { color: var(--green); }
+
+      .hero-wrap {
+        max-width: 1120px;
+        margin: 0 auto;
+        padding: 1.5rem;
+      }
+
+      .hero {
+        position: relative;
+        overflow: hidden;
+        display: grid;
+        grid-template-columns: minmax(0, 1.2fr) minmax(250px, 0.8fr);
+        align-items: center;
+        gap: 2rem;
+        min-height: 390px;
+        padding: clamp(2rem, 6vw, 5rem);
+        border: 1px solid #e8dfc9;
+        border-radius: 1.8rem;
+        background:
+          radial-gradient(ellipse at 82% 55%, #f0dfb8 0 15%, transparent 15.5%),
+          radial-gradient(ellipse at 75% 42%, #fffaf0 0 22%, transparent 22.5%),
+          linear-gradient(120deg, #f3e8cc, #faf5e8 65%);
+      }
+
+      .eyebrow {
+        margin: 0 0 0.8rem;
+        color: var(--green);
+        font-size: 0.76rem;
+        font-weight: 800;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+      }
+
+      h1, h2, h3, p { margin-top: 0; }
+
+      h1 {
+        max-width: 620px;
+        margin-bottom: 1rem;
+        font-family: Georgia, "Times New Roman", serif;
+        font-size: clamp(2.7rem, 6vw, 5.2rem);
+        font-weight: 500;
+        letter-spacing: -0.055em;
+        line-height: 1.02;
+      }
+
+      .hero-copy > p:not(.eyebrow) {
+        max-width: 490px;
+        margin-bottom: 1.7rem;
+        color: var(--muted);
+        font-size: 1.08rem;
+      }
+
+      .button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 48px;
+        padding: 0.75rem 1.3rem;
+        border: 0;
+        border-radius: 999px;
+        background: var(--green);
+        color: white;
+        font: inherit;
+        font-weight: 750;
+        text-decoration: none;
+        transition: background 160ms ease, transform 160ms ease;
+        cursor: pointer;
+      }
+
+      .button:hover { background: var(--green-dark); transform: translateY(-1px); }
+      .button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible {
+        outline: 3px solid #9a7734;
+        outline-offset: 3px;
+      }
+
+      .hero-art {
+        display: grid;
+        place-items: center;
+        min-height: 230px;
+        color: #876330;
+        font-size: clamp(7rem, 18vw, 12rem);
+        filter: drop-shadow(0 18px 12px rgb(75 60 30 / 14%));
+        transform: rotate(-8deg);
+      }
+
+      main { max-width: 1120px; margin: 0 auto; padding: 2.5rem 1.5rem 5rem; }
+
+      .section-heading {
+        display: flex;
+        align-items: end;
+        justify-content: space-between;
+        gap: 1.5rem;
+        margin: 0 0 1.5rem;
+      }
+
+      .section-heading h2 {
+        margin-bottom: 0;
+        font-family: Georgia, "Times New Roman", serif;
+        font-size: clamp(1.9rem, 4vw, 2.8rem);
+        font-weight: 500;
+        letter-spacing: -0.04em;
+      }
+
+      .section-heading p { max-width: 390px; margin-bottom: 0.15rem; color: var(--muted); }
+
+      .egg-grid {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 1rem;
+      }
+
+      .egg-card {
+        min-height: 220px;
+        padding: 1.5rem;
+        border: 1px solid var(--line);
+        border-radius: 1.15rem;
+        background: var(--card);
+      }
+
+      .egg-icon {
+        display: grid;
+        place-items: center;
+        width: 52px;
+        height: 52px;
+        margin-bottom: 1.15rem;
+        border-radius: 50%;
+        background: #f4ead1;
+        font-size: 1.8rem;
+      }
+
+      .egg-card h3 { margin-bottom: 0.45rem; color: var(--green); font-size: 1.08rem; }
+      .egg-card p { margin-bottom: 0; color: var(--muted); font-size: 0.93rem; }
+
+      .lower-grid {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(300px, 0.85fr);
+        gap: 1.2rem;
+        margin-top: 1.2rem;
+      }
+
+      .facts, .contact {
+        padding: clamp(1.5rem, 4vw, 2.25rem);
+        border: 1px solid var(--line);
+        border-radius: 1.25rem;
+        background: var(--card);
+      }
+
+      .facts h2, .contact h2 {
+        margin-bottom: 1rem;
+        font-family: Georgia, "Times New Roman", serif;
+        font-size: 1.75rem;
+        font-weight: 500;
+      }
+
+      .facts ul { display: grid; gap: 0.75rem; margin: 0; padding: 0; list-style: none; }
+      .facts li { display: flex; gap: 0.65rem; color: var(--muted); }
+      .facts li::before { content: "✦"; color: #a47c2e; font-weight: 800; }
+
+      .contact > p { margin-bottom: 1.2rem; color: var(--muted); }
+      form { display: grid; gap: 0.85rem; }
+      label { display: grid; gap: 0.35rem; font-size: 0.88rem; font-weight: 700; }
+
+      input, textarea {
+        width: 100%;
+        padding: 0.75rem 0.85rem;
+        border: 1px solid #dcd5c5;
+        border-radius: 0.65rem;
+        background: #fffefa;
+        color: var(--ink);
+        font: inherit;
+      }
+
+      textarea { min-height: 100px; resize: vertical; }
+      .form-note { min-height: 1.5em; margin: 0; color: var(--green); font-size: 0.88rem; }
+
+      footer {
+        padding: 1.5rem;
+        background: #2f4937;
+        color: #f6efdb;
+        text-align: center;
+      }
+
+      footer p { margin: 0; font-size: 0.9rem; }
+
+      @media (max-width: 800px) {
+        .egg-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .lower-grid { grid-template-columns: 1fr; }
+      }
+
+      @media (max-width: 600px) {
+        .site-header { align-items: flex-start; flex-direction: column; gap: 0.8rem; }
+        nav { gap: 0.5rem 1rem; }
+        .hero { grid-template-columns: 1fr; gap: 0; min-height: unset; }
+        .hero-art { min-height: 115px; font-size: 7rem; }
+        .section-heading { align-items: flex-start; flex-direction: column; }
+        .egg-grid { grid-template-columns: 1fr; }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        html { scroll-behavior: auto; }
+        *, *::before, *::after { transition-duration: 0.01ms !important; }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="site-header">
+      <a class="brand" href="#home"><span aria-hidden="true">🥚</span> Eggcellent Farms</a>
+      <nav aria-label="Main navigation">
+        <a href="#eggs">Our eggs</a>
+        <a href="#about">Farm facts</a>
+        <a href="#contact">Contact</a>
+      </nav>
+    </header>
+
+    <div class="hero-wrap" id="home">
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="hero-copy">
+          <p class="eyebrow">Good mornings start here</p>
+          <h1 id="hero-title">Fresh from our farm to your table.</h1>
+          <p>Meet the happy hens behind our fresh, thoughtfully raised eggs. Pick your favorite and make breakfast a little brighter.</p>
+          <a class="button" href="#contact">Ask about an order</a>
+        </div>
+        <div class="hero-art" aria-hidden="true">🥚</div>
+      </section>
+    </div>
+
+    <main>
+      <section id="eggs" aria-labelledby="eggs-title">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">A little variety</p>
+            <h2 id="eggs-title">Meet the eggs</h2>
+          </div>
+          <p>Every egg has its own character. Find the right one for your next kitchen adventure.</p>
+        </div>
+        <div class="egg-grid">
+          <article class="egg-card">
+            <span class="egg-icon" aria-hidden="true">🐔</span>
+            <h3>Brown chicken eggs</h3>
+            <p>A farmstand favorite with a rich, golden yolk and a satisfyingly sturdy shell.</p>
+          </article>
+          <article class="egg-card">
+            <span class="egg-icon" aria-hidden="true">🥚</span>
+            <h3>White chicken eggs</h3>
+            <p>Simple, versatile, and ready for everything from weekday breakfasts to baking.</p>
+          </article>
+          <article class="egg-card">
+            <span class="egg-icon" aria-hidden="true">🦆</span>
+            <h3>Duck eggs</h3>
+            <p>A larger, richer option that brings extra creaminess to your favorite recipes.</p>
+          </article>
+          <article class="egg-card">
+            <span class="egg-icon" aria-hidden="true">🐦</span>
+            <h3>Quail eggs</h3>
+            <p>Small, speckled, and lovely for adding a special touch to salads and snacks.</p>
+          </article>
+        </div>
+      </section>
+
+      <div class="lower-grid">
+        <section class="facts" id="about" aria-labelledby="facts-title">
+          <p class="eyebrow">From the coop</p>
+          <h2 id="facts-title">A few egg-scellent facts</h2>
+          <ul>
+            <li>Eggshell color depends on the breed of the hen.</li>
+            <li>Eggs are a versatile source of protein and other nutrients.</li>
+            <li>A hen typically lays an egg in about a day.</li>
+            <li>Fresh eggs can be enjoyed in countless sweet and savory recipes.</li>
+          </ul>
+        </section>
+
+        <section class="contact" id="contact" aria-labelledby="contact-title">
+          <p class="eyebrow">Say hello</p>
+          <h2 id="contact-title">Let’s talk eggs</h2>
+          <p>Have a question or want to ask about availability? Leave us a note.</p>
+          <form id="contact-form">
+            <label>
+              Your name
+              <input name="name" autocomplete="name" required>
+            </label>
+            <label>
+              Email address
+              <input type="email" name="email" autocomplete="email" required>
+            </label>
+            <label>
+              Your message
+              <textarea name="message" placeholder="What would you like to know?" required></textarea>
+            </label>
+            <button class="button" type="submit">Send a note</button>
+            <p class="form-note" id="form-note" role="status" aria-live="polite"></p>
+          </form>
+        </section>
+      </div>
+    </main>
+
+    <footer>
+      <p>© <span id="year"></span> Eggcellent Farms · Fresh ideas for the breakfast table.</p>
+    </footer>
+
+    <script>
+      document.getElementById('year').textContent = String(new Date().getFullYear());
+      document.getElementById('contact-form').addEventListener('submit', (event) => {
+        event.preventDefault();
+        document.getElementById('form-note').textContent =
+          'Thanks for your note! This demo form is not connected to a mailbox yet.';
+        event.currentTarget.reset();
+      });
+    </script>
+  </body>
+</html>
