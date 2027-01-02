@@ -42,3 +42,28 @@ apps/ide/upstream/code-oss/.eslintcache
 Thumbs.db
 *.swp
 *.log
+.neon
+
+# Git backup
+.git.orbit-backup/
+
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+out/
+release/
+coverage/
+
+# Environment secrets
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
+
+# OS files
+.DS_Store
+Thumbs.db

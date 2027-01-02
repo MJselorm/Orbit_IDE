@@ -1,0 +1,17 @@
+License and distribution decision pending; no legal approval has been obtained.
+
+The intended product direction is open-core, but this repository does not yet declare a license for its own components. Do not assume that Code - OSS licensing licenses this project, that any component is commercially redistributable, or that a third-party license permits the intended packaging or use.
+
+Before acquiring upstream source or distributing any build, qualified legal review must address:
+
+- **Code - OSS:** review the applicable upstream MIT license, preserve required copyright and permission notices, and verify obligations for source and binary redistribution and all bundled upstream components.
+- **Third-party dependencies:** inventory direct and transitive dependencies, licenses, notices, attribution, source-offer and redistribution obligations, compatibility, and any copyleft or other restrictions for each target artifact.
+- **Microsoft names and assets:** review Microsoft/Visual Studio Code trademarks, product naming, logos, icons, proprietary assets, and marketplace content. Code - OSS licensing does not grant trademark rights or rights to proprietary assets.
+- **Extension distribution:** evaluate the Visual Studio Marketplace terms/eligibility and whether the product can use it; separately evaluate Open VSX and the licenses/terms of each extension. Do not assume marketplace compatibility or redistribution rights.
+- **Our components:** select and document licenses for the open-source product foundation, IDE customizations, agent infrastructure, and other product-owned components. Define contribution, notices, and ownership policy.
+- **Potential commercial boundaries:** identify candidate commercial and team/enterprise capabilities, their dependency boundaries, license compatibility, and packaging/distribution terms. No commercial feature set is approved.
+- **Packaging:** document notices, source/provenance, signing, update, platform, and redistribution obligations per release artifact.
+
+Until that review is complete, the Code - OSS submodule must not be initialized and upstream source must not be downloaded or redistributed. Record legal conclusions and any conditions in a reviewed decision record before proceeding.
+
+The E1 review package is in [docs/technical/E1-LICENSING-REVIEW.md](./docs/technical/E1-LICENSING-REVIEW.md) and [docs/technical/E1-DISTRIBUTION-PLAN.md](./docs/technical/E1-DISTRIBUTION-PLAN.md). These documents prepare questions for qualified review and do not provide legal clearance.

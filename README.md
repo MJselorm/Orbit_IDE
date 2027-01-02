@@ -8,44 +8,27 @@ Programming practicals are best practised in the same kind of environment used t
 
 Orbit is intended for students learning programming, preparing for practical examinations, and completing institution-provided programming exercises. Course authors and institutions are future users of the planned question-management and reporting capabilities.
 
-## Practical workflow
+## Practical workflow (current local prototype)
 
-1. Select a course and a Practice Exercise from the practical dashboard.
-2. Open a coding workspace and read the Practical Question, requirements, samples, marks, and criteria.
-3. Write the solution in Monaco and run it using the installed local runtime.
-4. Check output against visible Test Cases.
-5. In future releases, submit for Automated Evaluation and receive a Performance Report.
+1. Browse the bundled or imported local course and examination catalog.
+2. Create a local course/exam/question or open a question's starter workspace.
+3. Edit and run code with the installed local toolchain.
+4. Evaluate visible test cases, then confirm submission to run hidden cases and record a score, attempt, and report locally.
 
-## Implementation status
+Catalogs and attempts are stored as JSON in the current OS user's Electron profile. These workflows are not connected to centralized practical-exam persistence. Room lookup matches local exam IDs/codes; a non-empty password is required for flagged rooms, but it is not verified. Exam timing is client-side, and the current timer starts from the first question's duration rather than the exam's displayed total duration.
 
-### Implemented foundations
+## Implementation and release status
 
-- Electron desktop editor with React, TypeScript, Vite, and Monaco.
-- Workspace files, tabs, save/save-as, search, integrated terminal, Git UI, and a developer output panel.
-- Local runtime detection and execution for Python, JavaScript/TypeScript, Java, C, and C++ where their runtimes are installed.
-- Practical dashboard starter catalog, course filter, Python starter files, Question panel, visible test fixtures, countdown timer, and autosave during an active practice.
-- AI provider and agent-service implementations retained outside the default practical layout.
+- **Implemented in code:** Electron/React/TypeScript desktop editor; workspace and terminal; local execution for Python, JavaScript, TypeScript/TSX, Java, C, and C++; local practical catalog authoring/import; Python-only visible/hidden test grading; local submission/attempt/report recording.
+- **Important limits:** practical grading is not an OS sandbox; room joining/password checks are not server-backed; Neon email sign-in/sign-up, session restoration, and logout are implemented but not live-verified against the service; roles and practical-flow authorization are not integrated; practical data is not shared between users or devices.
+- **Live desktop status:** the latest completed `npm start` observation created an Electron window, but its renderer was blank and diagnostics recorded an out-of-memory renderer exit. A fresh launch was not completed in this continuation because active user input interrupted the UI workflow. Dashboard/editor/execution/practical/auth UI workflows therefore remain unverified. See [the current E2E report](./E2E_TEST_REPORT.md).
+- **Release decision:** not release-ready until renderer startup is stable and the actual desktop workflows and execution-security requirements are verified.
 
-### Partially implemented
-
-- The practical dashboard uses a small in-app starter catalog and placeholder progress values.
-- Visible Test Cases are displayed for manual verification; they are not executed or scored automatically.
-- The timer counts down and preserves work through autosave, but does not submit at expiry.
-- Language-server support and several existing developer workflows need further end-to-end verification.
-
-### Planned
-
-- Course, examination, and Practical Question authoring with persistent data.
-- Isolated visible and hidden Test Case evaluation, scoring, submission confirmation, attempt history, results, and topic-level progress.
-- Multi-question Examination Workspaces and configurable/resizable practical panels.
-
-AI chat, the AI sidebar, and autonomous-agent expansion are deliberately deferred. They remain part of Orbit's architecture and codebase, but are not the primary experience and may return later as optional support.
+AI chat, the AI sidebar, and autonomous-agent expansion remain secondary capabilities. The default layout hides the AI sidebar; the existing implementations are retained.
 
 ## Architecture
 
-The current application is an Electron main process with a typed preload bridge and a React renderer. Monaco supplies editing; xterm.js and `node-pty` support the terminal. The main process owns workspace file access, local program execution, runtime detection, Git, and credentials. The separate Python/FastAPI service currently supports retained AI task orchestration only.
-
-The Examination Workspace reuses—not replaces—the existing editor, workspace, terminal, execution, and output infrastructure. Proposed persistence, evaluation, submission, and reporting services are documented as proposals only. See [ARCHITECTURE.md](./ARCHITECTURE.md) and [practical roadmap](./TODO.md).
+The current application is an Electron main process with a typed preload bridge and a React renderer. Monaco supplies editing; xterm.js and `node-pty` support the terminal. Practical catalogs and attempts use profile-local JSON. The separate Python/FastAPI service uses profile-local SQLite when launched by Electron. Neon/Postgres migrations and Neon Auth configuration exist, but the practical UI does not use Neon for courses, questions, submissions, or reports. See [ARCHITECTURE.md](./ARCHITECTURE.md) and [database architecture](./docs/architecture/database.md).
 
 ## Repository layout
 
@@ -70,17 +53,20 @@ Useful checks in the same directory:
 
 ```powershell
 npm run typecheck
+npm test
 npm run build
-npm run test:workspace
-npm run test:git
-npm run test:debug
-npm run test:ai
 ```
 
-The AI service has its own verified commands in [its README](./apps/ai-service/README.md). Copy the repository `.env.example` to an ignored `.env` only when configuring optional OpenRouter access; never commit credentials.
+`npm start` launches Electron against the production-built `dist/index.html`; `npm run dev` alone starts only Vite. See the [desktop README](./apps/ide/extensions/development-tools/README.md) for the supported two-terminal development workflow. The AI service has its own commands in [its README](./apps/ai-service/README.md). Copy `.env.example` to an ignored root `.env` only when configuring optional services; never commit credentials. Electron filters credential-like environment variables from spawned programs, but ordinary code execution is not sandboxed and code can still access files available to the desktop user's account.
 
 ## Roadmap and contribution
 
-M7 — Programming Practical Examination Environment is the active product milestone. It prioritises the dashboard, Examination Workspace, question/test management, evaluation, submission, examination sessions, and results before further AI investment. See [TODO.md](./TODO.md).
+M7 — Programming Practical Examination Environment remains active and incomplete. Local authoring, Python grading, and local reports exist, but centralized persistence, server-authoritative room handling, role-based authorization, execution isolation, and live desktop acceptance remain release blockers. Core Neon email authentication is implemented but still needs live verification. See [TODO.md](./TODO.md).
 
 Contributors should preserve the Electron main/renderer boundary, reuse existing execution infrastructure, keep implementation claims evidence-based, and update documentation with verified behavior. Read [CONTRIBUTING.md](./CONTRIBUTING.md) and the focused desktop [README](./apps/ide/extensions/development-tools/README.md) before changing code.
+# Authentication and assessment foundation
+
+Orbit uses a self-managed Better Auth service on the `orbitauth` Neon Function for email/password sign-in, account creation, and six-digit email verification. The Electron main process owns the client and session; the renderer receives only sanitized user data. Social sign-in is not enabled. The editor remains available while signed out, but running code, opening a terminal, debugging, and practical tests require a valid session. Existing Neon Managed Auth data remains untouched, but Orbit uses a separate `orbit_auth` schema, so existing users must register again. Real registration, email delivery, and session persistence across Electron restarts have not been verified. Roles and app-user provisioning are not implemented. See the [authentication architecture](./docs/architecture/authentication.md).
+
+Set `BETTER_AUTH_URL` in the repository-root `.env` to the deployed `orbitauth` Function URL with `/api/auth`; the Function also needs `BETTER_AUTH_SECRET`, `SMTP_URL`, and `SMTP_FROM`. Neon supplies `DATABASE_URL` to the Function. Use `neon functions get orbitauth` to retrieve the Function URL. FastAPI assessment endpoints and a migrated Neon schema exist, but the desktop practical-room UI does not call those endpoints. See [database architecture](./docs/architecture/database.md) before proposing persistence changes; this stabilization work does not migrate data or alter the database schema.
+
